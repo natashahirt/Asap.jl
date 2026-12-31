@@ -327,4 +327,125 @@ using LinearAlgebra
             @test (@allocated Asap.global_K!(el)) == 0
         end
     end
+
+    # =========================================================================
+    # Register A-1084: the condensation keeps every real entry at any length. Before
+    # 1.2.1 every entry below 1e-9·max|K| was cut; on a short member max|K| = 12EI/L³,
+    # so EA/L (L ≤ 1e-5 m) and 3EI/L (L ≤ 3e-5 m) were removed silently. Now only the
+    # analytic zeros (the transverse block of a plane with both end rotations released,
+    # zero by statics: `_condense_released_dofs!` docstring) are set to zero.
+    # =========================================================================
+    # Closed form (oracle, does not read the kernel), generic in the number type:
+    # axial ±EA/L; torsion ±GJ/L for the torsion-kept types; per plane with one end's
+    # rotation released, the propped cantilever 12EI/((4 + Φ)L³)·[1 L −1; L L² −L;
+    # −1 −L 1] on (v_fixed, θ_fixed, v_free), Φ = 12EI/(G·As·L²), θ coupling sign −
+    # in x–z (θy = −dw/dx) (Kassimali 5e Table 8.2 for Φ = 0; the 1 + Φ/4 division is
+    # the hand condensation checked above against the cantilever's virtual work);
+    # both ends released: the plane is zero (statics: V·L = M_i + M_j = 0).
+    function closed_form(R, L, E, G, A, Iz, Iy, J, Ay, Az)
+        C = zeros(typeof(L), 12, 12)
+        C[1, 1] = C[7, 7] = E * A / L; C[1, 7] = C[7, 1] = -E * A / L
+        if R <: Asap._TorsionKept
+            C[4, 4] = C[10, 10] = G * J / L; C[4, 10] = C[10, 4] = -G * J / L
+        end
+        R <: Union{FreeFree, Asap.Joist} && return C
+        for (I, As, s, (v1, θ1, v2, θ2)) in ((Iz, Ay, 1, (2, 6, 8, 12)), (Iy, Az, -1, (3, 5, 9, 11)))
+            k = 12E * I / ((4 + 12E * I / (G * As * L^2)) * L^3)
+            if R <: Asap._FixedFreeBending      # end i fixed
+                d = [v1, θ1, v2]; P = [1 s*L -1; s*L L^2 -s*L; -1 -s*L 1]
+            else                                 # end j fixed
+                d = [v1, v2, θ2]; P = [1 -1 s*L; -1 1 -s*L; s*L -s*L L^2]
+            end
+            C[d, d] .= k .* P
+        end
+        return C
+    end
+    # Entrywise: zeros of the closed form exactly zero; every other entry within rtol.
+    entrywise(K, C, rtol) = all(iszero(C[i]) ? iszero(K[i]) : abs(K[i] - C[i]) <= rtol * abs(C[i])
+                                for i in eachindex(C))
+
+    @testset "A-1084: closed-form condensed K at every length, analytic zeros exact" begin
+        rels = (FixedFree, FreeFixed, FreeFree, Asap.Joist, Asap.FixedFreeTorsion, Asap.FreeFixedTorsion)
+        E, G, A, Iz, Iy, J = 2e11, 7.7e10, 1e-2, 1e-4, 5e-5, 1e-5   # Pa, Pa, m², m⁴, m⁴, m⁴
+        Ls = 10.0 .^ (0:-1:-7)                                         # m
+        # rtol 1e-12: the Bernoulli–Euler condensation subtracts at most 4 − 1 = 3 (no
+        # cancellation), measured ≤ 9e-16; 1e-12 leaves three orders for other platforms.
+        # The reference is evaluated in 256-bit BigFloat and rounded once.
+        cfb(R, L, Ay, Az) = setprecision(BigFloat, 256) do
+            Float64.(closed_form(R, big(L), big(E), big(G), big(A), big(Iz), big(Iy), big(J), big(Ay), big(Az)))
+        end
+        @testset "$(nameof(R)), Bernoulli–Euler" for R in rels
+            for L in Ls
+                K = Asap._frame_local_K(R, L, E, G, A, Iz, Iy, J, Inf, Inf)
+                @test entrywise(K, cfb(R, L, Inf, Inf), 1e-12)
+            end
+        end
+        @testset "$(nameof(R)), Timoshenko" for R in rels
+            Ay, Az = 4e-3, 3e-3                                        # m²
+            for L in Ls
+                K = Asap._frame_local_K(R, L, E, G, A, Iz, Iy, J, Ay, Az)
+                C = cfb(R, L, Ay, Az)
+                @test all(iszero(K[i]) for i in eachindex(C) if iszero(C[i]))
+                ax = [1, 4, 7, 10]                                     # axial, torsion: untouched
+                @test entrywise(K[ax, ax], C[ax, ax], 1e-12)
+                # The propped planes: the condensation of a one-end release cancels
+                # ~(1 + Φ) to leave 3, so its Float64 error grows as eps·Φ (measured
+                # 1e-14 at Φ = 8e3, 1e-11 at 8e5); the closed form is checked where Φ < 1e4.
+                Φ = 12E * Iz / (G * Ay * L^2)
+                (R <: Union{FreeFree, Asap.Joist} || Φ < 1e4) && @test entrywise(K, C, 1e-12)
+            end
+        end
+        @testset "BigFloat kernel: the same entries and zero pattern" begin
+            for R in rels, L in (1.0, 1e-6)
+                setprecision(BigFloat, 256) do
+                    a = big.((L, E, G, A, Iz, Iy, J, Inf, Inf))
+                    Kb = Asap._frame_local_K(R, a...)
+                    @test eltype(Kb) == BigFloat
+                    @test entrywise(Kb, closed_form(R, a...), 1e-60)
+                end
+            end
+        end
+    end
+
+    @testset "A-1084: short released member in a frame = BigFloat solve" begin
+        # A member of length 1e-6 m from a fixed support (node 1) to node 2 along +x,
+        # node 2 also held by a 3 m fixed–fixed column from a fixed support (node 3);
+        # force and moment on node 2. The short member is ~1e8 times stiffer than the
+        # column in each DOF it keeps, so losing one of its entries changes node 2's
+        # displacement by orders of magnitude. Reference: the same model assembled in
+        # 256-bit BigFloat, the column by the kernel at BigFloat input (fixed–fixed, no
+        # condensation) and the short member by the closed form above, rotated by its
+        # BigFloat rotation (`_frame_geometry`, `_fill_R12!`), solved by dense LU.
+        sec = Section(; A = 1e-2, E = 2e11, G = 7.7e10, Iz = 1e-4, Iy = 5e-5, J = 1e-5, ρ = 7850.0)
+        Ls = 1e-6                                                       # m
+        P = [1.0e3, -2.0e3, 1.5e3, 3.0e2, -5.0e2, 7.0e2]                # N, N·m
+        for rel in (:fixedfree, :freefixed, :freefree, :joist, :fixedfree_torsion, :freefixed_torsion)
+            n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([Ls, 0.0, 0.0], :free)
+            n3 = Node([Ls, -3.0, 0.0], :fixed)
+            es = Element[Element(n1, n2, sec; release = rel), Element(n3, n2, sec)]
+            loads = AbstractLoad[NodeForce(n2, P[1:3]), NodeMoment(n2, P[4:6])]
+            m = Model([n1, n2, n3], es, loads); Asap._first_order_state!(m, "test")
+            u = setprecision(BigFloat, 256) do
+                a, b = es
+                bigpos(n) = big.(collect(n.position))
+                Ra = Asap._fill_R12!(zeros(BigFloat, 12, 12),
+                                     Asap._frame_geometry(bigpos(n1), bigpos(n2), big(a.Ψ))[3])
+                Kg = zeros(BigFloat, 18, 18)
+                Kg[a.globalID, a.globalID] .+= Ra' * closed_form(Asap._ReleaseDict[rel], big(Ls),
+                    big.(Asap._frame_section_props(a))...) * Ra
+                Kg[b.globalID, b.globalID] .+= Asap._frame_K_global(b, bigpos(n3), bigpos(n2),
+                    big.(Asap._frame_section_props(b))...)
+                F = zeros(BigFloat, 18); F[n2.globalID] .= big.(P)
+                f = m._freeDOFs
+                Float64.(Kg[f, f] \ F[f])
+            end
+            # Componentwise rtol 1e-6: cond(K_ff) reaches 2e20 here (3EI/L³ ≈ 6e22 N/m of
+            # the short member against the column), so Float64 rounding of the entries
+            # (≤ 9e-16, tested above) moves the solution; measured componentwise ≤ 3e-16
+            # except the free–fixed types, 1.4e-7. Losing a real entry or keeping dust
+            # changes components by orders of magnitude. Every component is nonzero.
+            @test all(!iszero, u)
+            @test all(abs.(m.u[m._freeDOFs] .- u) .<= 1e-6 .* abs.(u))
+        end
+    end
 end

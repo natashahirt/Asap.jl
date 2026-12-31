@@ -315,13 +315,23 @@ One DOF at a time: eliminating DOFs in turn gives the block complement (quotient
 property of Schur complements); `K_cc` is non-singular for every release handled here.
 Each update `K_ij −= K_ic K_cj / K_cc` keeps an exactly symmetric `K` symmetric.
 
-Entries below `1e-9·max|K|` (the matrix before condensation) are set to zero: releasing
-both rotations of a plane leaves its transverse-translation stiffness analytically zero,
-but the difference of two large near-equal terms leaves ~1e-18-relative dust.
+A plane with both end rotations released (θz at DOFs 6 and 12: x–y plane, translations
+2 and 8; θy at 5 and 11: x–z plane, translations 3 and 9) carries no end moment, so by
+moment equilibrium about either end its end shears vanish, V·L = M_i + M_j = 0, whatever
+the end translations: the condensed 2×2 block on (v_i, v_j) is exactly zero for any EI, L
+and shear parameter Φ (statics only; ENGINEERING JUDGMENT hand derivation, register
+A-1084; it agrees with the pinned–pinned member of Kassimali 5e Table 8.2, which keeps
+only the axial terms). Computed, each entry of that block is a difference of near-equal
+terms (12EI/L³-sized) that leaves rounding dust, so exactly those four entries per such
+plane are set to zero after the condensation, in any number type. No other entry is
+touched: every other entry of the condensed matrix is nonzero in closed form (EA/L, GJ/L, and for one released end the propped-cantilever
+plane 12EI/((4 + Φ)L³)·[1 L −1; L L² −L; −1 −L 1], signs per plane) or is a structural
+zero of the fixed-fixed matrix that the updates keep exactly zero (`0·x/k = 0`).
+(Before 1.2.1 every entry below 1e-9·max|K| was cut, which on a short member, where
+max|K| = 12EI/L³, removed real EA/L and 3EI/L: register A-1084.)
 """
 function _condense_released_dofs!(K::AbstractMatrix, released)
     n = size(K, 1)
-    tol = 1e-9 * maximum(abs, K)
     @inbounds for c in released
         kcc = K[c, c]
         for j in 1:n, i in 1:n
@@ -332,8 +342,11 @@ function _condense_released_dofs!(K::AbstractMatrix, released)
             K[k, c] = zero(eltype(K)); K[c, k] = zero(eltype(K))
         end
     end
-    @inbounds for j in 1:n, i in 1:n
-        abs(K[i, j]) < tol && (K[i, j] = zero(eltype(K)))
+    # Both end rotations of a plane released: its transverse block is exactly zero (docstring).
+    @inbounds for (θi, θj, vi, vj) in ((6, 12, 2, 8), (5, 11, 3, 9))
+        if θi in released && θj in released
+            K[vi, vi] = K[vi, vj] = K[vj, vi] = K[vj, vj] = zero(eltype(K))
+        end
     end
     return K
 end
