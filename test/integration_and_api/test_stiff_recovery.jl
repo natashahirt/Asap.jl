@@ -730,6 +730,46 @@ _sr_end(f, q) = q === :P ? -f[1] : q === :Vy ? f[2] : q === :Vz ? f[3] : q === :
                 @info "0107 T11 $name" e_u1 e_ub e_d
             end
         end
+        # A line load on the cluster member (P's stub at 1e-4) seeded alone: its dQ_e reaches the
+        # member rows through `_foreach_cluster_partial`. The model is linear in the load, so
+        # the reference is the 512-bit solve under that load alone (F = −pf; Q_e as Asap's).
+        X = [(0.0, 0.0), (0.0, 1e-4), (0.0, 3.0), (6.0, 3.0), (6.0, 0.0)]
+        nd = [Node([x[1], 0.0, x[2]], [!(a in (1, 5)), false, !(a in (1, 5)), false, true, false]) for (a, x) in enumerate(X)]
+        els = Element[Element(nd[i], nd[j], _SR_SEC) for (i, j) in [(1, 2), (2, 3), (3, 4), (4, 5)]]
+        ll = LineLoad(els[1], [2e6, 0.0, 0.0])
+        m = Model(nd, els, Asap.AbstractLoad[NodeForce(nd[3], [1e4, 0.0, -5e4]), NodeForce(nd[4], [0.0, 0.0, -5e4]), ll])
+        Asap._first_order_state!(m, "test")
+        f = factor_stiffness(m)
+        @test [c.status for c in Asap._recovery_clusters(m)] == [:solved] && maximum(abs, m._P[els[1].globalID]) == 0
+        seeds = [ParameterSeed(; loads = [ll => collect(ll.value)])]
+        basis = [m.loads]
+        U = solve(f, load_matrix(m, f, basis))
+        rows = RecoveryRow[]
+        for e in eachindex(els), q in (:P, :Vy, :Vz, :My, :Mz); push!(rows, RecoveryRow(q, e, 0, 0.0)); end
+        for d in m._fixedDOFs; push!(rows, RecoveryRow(:reaction, (d - 1) ÷ 6 + 1, (d - 1) % 6 + 1, 0.0)); end
+        rm = recovery_map(m, f, rows, basis)
+        @test rm._clusters == [[1]]
+        du_r, Dref = setprecision(BigFloat, 512) do
+            n = m.nDOFs; K = zeros(BigFloat, n, n)
+            for el in els; K[el.globalID, el.globalID] .+= _sr_Kbig(el); end
+            F = .-big.(m._Pf); G = _sr_Gbig(m)
+            z = zeros(BigFloat, n); z[m._freeDOFs] = (G' * K * G)[m._freeDOFs, m._freeDOFs] \ (G' * F)[m._freeDOFs]
+            u = G * z; R = (G' * (K * u - F))[m._fixedDOFs]
+            fl = [Float64.(el.R * (_sr_Kbig(el) * u[el.globalID] + (el === els[1] ? el.Q : zeros(12)))) for el in els]
+            Float64.(u), [row.quantity === :reaction ? Float64(R[findfirst(==(m.nodes[row.target].globalID[row.k]), m._fixedDOFs)]) :
+                          _sr_end(fl[row.target], row.quantity) for row in rows]
+        end
+        dU = displacement_tangent(m, f, U, basis, seeds)
+        dD = demand_tangent(m, f, rm, U, dU, basis, seeds)
+        W = [sin(1.7r) for r in eachindex(rows), _ in 1:1]
+        ga = demand_adjoint(m, f, rm, U, W, basis, seeds)
+        su, sd = maximum(abs, du_r), maximum(abs, Dref)
+        e_u = maximum(abs, displacement_tangent(m, f, m.u, seeds)[:, 1] .- du_r) / su
+        e_ub = maximum(abs, full_displacements(f, dU[:, :, 1])[:, 1] .- du_r) / su
+        e_d = maximum(abs, dD[:, 1, 1] .- Dref) / sd
+        @test e_u <= 1e-8 && e_ub <= 1e-8 && e_d <= 1e-8
+        @test abs(ga[1] - dot(W, dD[:, 1, 1])) <= 1e-12 * sum(abs, W) * sd
+        @info "0107 T11 line load on the cluster member" e_u e_ub e_d
         # a seed that moves a link on a solved cluster's block is refused (PL)
         m = _sr_PL(5e-7)
         f = factor_stiffness(m)

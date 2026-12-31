@@ -1142,7 +1142,7 @@ function displacement_tangent(model::Model, f::StiffnessFactor,
         P, δ = _reduce_moved(f, model, view(rhs, :, j:j), moves, x, lt === nothing ? nothing : lt.force)
         st === nothing || _sens_condense!(P, st, sds[j])
         dz = solve(f, P)
-        st === nothing || _sens_fix_U!(dz, st, sds[j])
+        st === nothing || _sens_solve_U!(dz, st, [x.vU for x in sds[j]], i -> st.pos[i], true)
         du[:, j] = _expand(_reduction(f), dz, model.nDOFs)
         δ === nothing || (du[:, j] .+= view(δ, :, 1))
     end
@@ -1195,7 +1195,7 @@ function displacement_tangent(model::Model, f::StiffnessFactor,
                              lt === nothing ? nothing : lt.force)
         cl === nothing || _sens_condense!(P, cl.st, cl.sds[j])           # 0107 §5.2
         dU[:, :, j] = solve(f, P)
-        cl === nothing || _sens_fix_U!(view(dU, :, :, j), cl.st, cl.sds[j])
+        cl === nothing || _sens_solve_U!(view(dU, :, :, j), cl.st, [x.vU for x in cl.sds[j]], i -> cl.st.pos[i], true)
         (delta === nothing || δ === nothing) || (delta[:, :, j] .= δ)    # du = T dU + δ
     end
     return dU
@@ -1402,10 +1402,10 @@ function _basis_adjoint(model::Model, f::StiffnessFactor, U::StridedMatrix{Float
         "$who: dJdU is $(size(dJdU)); expected $(size(U)) (the size of U)."))
     st = _sens_state(model, f, X, _basis_loads(model, basis), clusters, who)
     w = Matrix{Float64}(dJdU)
-    wU = st === nothing ? nothing : _sens_condense_adjoint!(w, st)        # 0107 §5.2
+    wU = st === nothing ? nothing : _sens_condense!(w, st)                # 0107 §5.2
     Λr = zeros(model.nDOFs, length(basis))           # λ_r placed, zero on fixed DOFs
     Λr[f._dofs, :] = solve(f, w)
-    λU = (st === nothing || wU === nothing) ? nothing : _sens_lambda_U!(Λr, st, wU)
+    λU = (st === nothing || wU === nothing) ? nothing : _sens_solve_U!(Λr, st, wU, identity, false)
     Λ1 = Wres === nothing ? Λr : Λr .- Wres          # Λ'
     G = f._G
     Λ = G === nothing ? Λ1 : Matrix(G * Λ1)          # λ = T λ_r (0061 §4.1)

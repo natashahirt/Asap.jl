@@ -578,29 +578,30 @@ function _cluster_solve(model::Model, c, lk, F::Vector{Float64}, excl::Bool)
     T = BigFloat
     B = _cluster_block(model, c, lk, excl, "post_process!")
     z = _block_z(B, lk, F, model.u)
-    G = lk.G; gv = rowvals(G); vg = nonzeros(G)
+    fe = [B.Kel[q] * (B.Gel[q] * z[B.coords[q]]) for q in eachindex(B.blk)]
     Ku = zeros(12, length(c.members))
-    rL = Dict{Int, T}()
     for (q, b) in enumerate(B.blk)
-        f_e = B.Kel[q] * (B.Gel[q] * z[B.coords[q]])
-        for (a, d) in enumerate(B.gids[q])
-            B.onrow[d] && (rL[d] = get(rL, d, zero(T)) + f_e[a])
-        end
-        if b[1] === :frame
-            k = findfirst(==(b[2]), c.members)
-            k === nothing || (Ku[:, k] = Float64.(f_e))
-        end
+        k = b[1] === :frame ? findfirst(==(b[2]), c.members) : nothing
+        k === nothing || (Ku[:, k] = Float64.(fe[q]))
     end
-    r = zeros(length(c.reactions))
-    for (k, d) in enumerate(c.reactions)
+    return Ku, _block_reactions(B, c, lk, q -> fe[q], F), B.nU
+end
+
+"""The reaction rows of cluster `c`, `(Gᵀ(Σ_q L_qᵀ w(q) − F))[d]` (256 bits, rounded once),
+`w(q)` the end vector of block element q (`K̂_q u_q`, or its derivative)."""
+function _block_reactions(B, c, lk, w, F::AbstractVector{Float64})
+    T = BigFloat; G = lk.G; gv = rowvals(G); vg = nonzeros(G)
+    acc = Dict{Int, T}()
+    for q in eachindex(B.blk)
+        any(d -> B.onrow[d], B.gids[q]) || continue
+        wq = w(q)
+        for (a, d) in enumerate(B.gids[q]); B.onrow[d] && (acc[d] = get(acc, d, zero(T)) + wq[a]); end
+    end
+    return map(c.reactions) do d
         s = zero(T)
-        for q in nzrange(G, d)
-            i = gv[q]
-            s += T(vg[q]) * (get(rL, i, zero(T)) - T(F[i]))
-        end
-        r[k] = Float64(s)
+        for p in nzrange(G, d); s += T(vg[p]) * (get(acc, gv[p], zero(T)) - T(F[gv[p]])); end
+        Float64(s)
     end
-    return Ku, r, B.nU
 end
 
 # -----------------------------------------------------------------------------
@@ -666,7 +667,8 @@ function _map_decisions(model::Model, f::StiffnessFactor,
     z0 = zeros(model.nDOFs)
     for j in axes(Fs, 2)
         F = Fs[:, j]
-        Fr, Mr = _recovery_scales(model, F, z0)      # a zero column: u = 0, β NaN, no flag
+        Fr, Mr = _recovery_scales(model, F, z0)
+        Fr > 0 || continue                           # a zero column: u = 0, nothing to recover
         u = view(U, :, j)
         _any_flagged(model, u, Fr, Mr) || continue
         for c in _recovery_decide(model, u, F, f, Fr, Mr)
@@ -781,10 +783,7 @@ function _map_cluster_rows_big!(I, J, V, C, model, f, rows, basis, rec)
                 end
             end
             y = _block_solve(B, a[1:nU])
-            h = a[(nU + 1):end]
-            for (qe, cs) in enumerate(B.coords), (ia, za) in enumerate(cs), (ib, zb) in enumerate(cs)
-                (za <= nU && zb > nU) && (h[zb - nU] -= B.Kz[qe][ia, ib] * y[za])
-            end
+            h = a[(nU + 1):end] .- _block_cross(B, y, false)
             for (t, j) in enumerate(B.zlist)
                 v = Float64(h[t])
                 v == 0.0 || (push!(I, r); push!(J, j); push!(V, v))
@@ -833,6 +832,7 @@ function _sens_state(model::Model, f::StiffnessFactor, X::AbstractMatrix{Float64
         z0 = zeros(model.nDOFs)
         for b in axes(X, 2)
             Fr, Mr = _recovery_scales(model, view(Fs, :, b), z0)
+            Fr > 0 || continue                       # a zero column (B3)
             u = view(X, :, b)
             _any_flagged(model, u, Fr, Mr) || continue
             for c in _recovery_decide(model, u, Fs[:, b], f, Fr, Mr)
@@ -906,7 +906,7 @@ Seed `s` on each cluster of `st` (0107 §5.2), per column b, in 256 bits:
 function _sens_seed(model::Model, st, s, Fl::AbstractMatrix{Float64}, buf)
     idx = _SeedIndex(s)
     nb = size(Fl, 2)
-    G = st.lk.G; gv = rowvals(G); vg = nonzeros(G)
+    G = st.lk.G; gv = rowvals(G)
     return setprecision(BigFloat, _RECOVERY_BITS) do
         T = BigFloat
         bufB = _FrameKBuffers(typeof(_tangent_number(big(0.0), big(0.0))))
@@ -944,24 +944,8 @@ function _sens_seed(model::Model, st, s, Fl::AbstractMatrix{Float64}, buf)
             for (i, e) in enumerate(c.members), b in 1:nb
                 dK[i][:, b] = Float64.(dKu(findfirst(==((:frame, e)), B.blk), b))
             end
-            rp = zeros(length(c.reactions), nb)
-            for b in 1:nb
-                acc = Dict{Int, T}()
-                for q in eachindex(B.blk)
-                    gid = B.gids[q]
-                    any(d -> B.onrow[d], gid) || continue
-                    w = dKu(q, b)
-                    for (ia, d) in enumerate(gid); B.onrow[d] && (acc[d] = get(acc, d, zero(T)) + w[ia]); end
-                end
-                for (kk, d) in enumerate(c.reactions)
-                    sacc = zero(T)
-                    for p in nzrange(G, d)
-                        i = gv[p]
-                        sacc += T(vg[p]) * (get(acc, i, zero(T)) - T(Fl[i, b]))
-                    end
-                    rp[kk, b] = Float64(sacc)
-                end
-            end
+            rp = reduce(hcat, [_block_reactions(B, c, st.lk, q -> dKu(q, b), view(Fl, :, b)) for b in 1:nb];
+                        init = zeros(length(c.reactions), 0))
             (E = E, vU = vU, y = y, dKu = dK, rp = rp)
         end
     end
@@ -978,56 +962,34 @@ function _sens_add_rhs!(rhs::AbstractMatrix{Float64}, st, sd)
     return rhs
 end
 
-"""The reduced right-hand side `P` (solve DOFs × columns) condensed onto each block's
-boundary (§5.2 step 2): `P_U = 0`, `P_B −= K_BU y` (256 bits, rounded once)."""
-function _sens_condense!(P::AbstractMatrix{Float64}, st, sd)
-    setprecision(BigFloat, _RECOVERY_BITS) do
-        for (k, B) in enumerate(st.blocks), b in axes(P, 2)
-            h = _block_cross(B, sd[k].y[b], false)
-            for (t, j) in enumerate(B.zlist); P[st.pos[j], b] -= Float64(h[t]); end
-            for j in B.U; P[st.pos[j], b] = 0.0; end
-        end
-    end
-    return P
-end
-
-"""dz on U after the condensed solve: `K_UU⁻¹(vU − K_UB dz_B)` in 256 bits, rounded once."""
-function _sens_fix_U!(dz::AbstractMatrix{Float64}, st, sd)
-    setprecision(BigFloat, _RECOVERY_BITS) do
-        for (k, B) in enumerate(st.blocks), b in axes(dz, 2)
-            x = _block_solve(B, sd[k].vU[b] .- _block_cross(B, [BigFloat(dz[st.pos[j], b]) for j in B.zlist], true))
-            for (t, j) in enumerate(B.U); dz[st.pos[j], b] = Float64(x[t]); end
-        end
-    end
-    return dz
-end
-
-"""The adjoint weights on the solve DOFs condensed as the tangent (§5.2): with
-`μ = K_UU⁻¹ w_U`, `w_B −= K_BU μ` and `w_U = 0`. Returns each block's `w_U` per column."""
-function _sens_condense_adjoint!(w::AbstractMatrix{Float64}, st)
-    return setprecision(BigFloat, _RECOVERY_BITS) do
-        map(st.blocks) do B
-            map(axes(w, 2)) do b
-                wU = [BigFloat(w[st.pos[j], b]) for j in B.U]
-                h = _block_cross(B, _block_solve(B, wU), false)
-                for (t, j) in enumerate(B.zlist); w[st.pos[j], b] -= Float64(h[t]); end
-                for j in B.U; w[st.pos[j], b] = 0.0; end
-                wU
-            end
-        end
-    end
-end
-
-"""λ̃_U = K_UU⁻¹(w_U − K_UB λ_B) of each block and column (256 bits), from the condensed
-solve's λ on the solve DOFs, whose U rows are then zeroed."""
-function _sens_lambda_U!(Λr::AbstractMatrix{Float64}, st, wU)
+"""The rows `P` (solve DOFs × columns) condensed onto each block's boundary (§5.2):
+`P_B −= K_BU y`, `P_U = 0`, `y` the seed pass's (`sd`: a right-hand side) or `K_UU⁻¹ P_U`
+(`sd = nothing`: adjoint weights). Returns each block's `P_U` per column (256 bits)."""
+function _sens_condense!(P::AbstractMatrix{Float64}, st, sd = nothing)
     return setprecision(BigFloat, _RECOVERY_BITS) do
         map(enumerate(st.blocks)) do (k, B)
-            λ = map(axes(Λr, 2)) do b
-                _block_solve(B, wU[k][b] .- _block_cross(B, [BigFloat(Λr[j, b]) for j in B.zlist], true))
+            map(axes(P, 2)) do b
+                pU = [BigFloat(P[st.pos[j], b]) for j in B.U]
+                h = _block_cross(B, sd === nothing ? _block_solve(B, pU) : sd[k].y[b], false)
+                for (t, j) in enumerate(B.zlist); P[st.pos[j], b] -= Float64(h[t]); end
+                for j in B.U; P[st.pos[j], b] = 0.0; end
+                pU
             end
-            for j in B.U; Λr[j, :] .= 0.0; end
-            λ
+        end
+    end
+end
+
+"""`x_U = K_UU⁻¹(v_U − K_UB x_B)` of each block and column after the condensed solve (§5.2,
+256 bits), `x_B` read from `X` at rows `row(j)`: written into X's U rows rounded once
+(`write`: du) or returned with those rows zeroed (λ̃_U)."""
+function _sens_solve_U!(X::AbstractMatrix{Float64}, st, vs, row, write::Bool)
+    return setprecision(BigFloat, _RECOVERY_BITS) do
+        map(enumerate(st.blocks)) do (k, B)
+            xs = map(axes(X, 2)) do b
+                _block_solve(B, vs[k][b] .- _block_cross(B, [BigFloat(X[row(j), b]) for j in B.zlist], true))
+            end
+            for (t, j) in enumerate(B.U), b in axes(X, 2); X[row(j), b] = write ? Float64(xs[b][t]) : 0.0; end
+            xs
         end
     end
 end
