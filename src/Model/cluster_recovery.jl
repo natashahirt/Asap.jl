@@ -58,11 +58,11 @@ function _any_flagged(model::Model, u::AbstractVector{Float64}, Fr::Float64, Mr:
     return false
 end
 
-"""`model._recovery` if written at the current edit counts for a first-order `u`, else
-`nothing` (0107 §5.1; a `solve_pdelta!` state has none, A-1086)."""
+"""`model._recovery` if written at the current edit counts, else `nothing` (0107 §5.1; a
+`solve_pdelta!` state has none: `_mark_u_unsolved!` clears it, A-1086)."""
 @inline function _live_recovery(model::Model)
     rec = model._recovery
-    (rec === nothing || model._u_generation <= 0 || rec.edits != _counts(model._log)) && return nothing
+    (rec === nothing || rec.edits != _counts(model._log)) && return nothing
     return rec
 end
 
