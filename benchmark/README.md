@@ -1,48 +1,72 @@
 # Speed benchmarks
 
 `benchmarks.jl` times Asap's hot paths at representative sizes (fixed grids, fixed
-seeds); `compare.jl` runs them and compares with `baseline.json`. This is a separate
-environment: BenchmarkTools is not a dependency of Asap.
+seeds). `compare.jl` runs them in worker processes, in two modes on one mechanism: the
+same `benchmarks.jl`, the same worker, and the same tuning and timing code. This is a
+separate environment: BenchmarkTools is not a dependency of Asap.
 
-## Before merging into `main`
+- **The merge gate** (`--base`) compares this tree with a base tree, timed alternately
+  in one job. It reads no stored numbers.
+- **The benchmark history** (`--save-baseline`, `--merge-baseline`) records
+  `baseline.json` on the reserved cluster node type. It is never a merge gate.
 
-Timing is not run in GitHub CI (shared runners are too noisy). Run the gate locally,
-on a quiet machine (no other Julia jobs), from the repository root:
+Every run needs `OMP_CANCELLATION=TRUE OMP_PROC_BIND=TRUE` set before Julia starts (SPRAL
+SSIDS, the eigen group), and `OMP_NUM_THREADS=1` to keep SSIDS on one thread like BLAS.
+
+## The merge gate: paired
+
+menegroth's cluster gate runs it as its `bench` step, with this tree at the gated Asap
+commit and the base at main's Asap pointer. To run it by hand (both environments
+instantiated first):
 
 ```sh
-julia --project=benchmark -e 'using Pkg; Pkg.instantiate()'   # once
-julia -t 1 --project=benchmark benchmark/compare.jl
+julia --project=benchmark -e 'using Pkg; Pkg.instantiate()'         # once, in each tree
+julia --project=benchmark benchmark/compare.jl --base=<base Asap tree> [--rounds=N]
 ```
 
-It fails, naming each benchmark, when
+**The base is the judge.** The gate's configuration, `benchmark/gate.toml` (tolerance,
+re-runs, rounds, allocation jitter), and its benchmark list are the base's, never the judged
+commit's: a change to either takes effect for the merges after it. (A base older than
+`gate.toml` uses the judged tree's, and the log says so loudly.) The menegroth gate pins the
+base's benchmark environment to the judged tree's Manifest, so only Asap differs between the
+sides; any shared dependency that still differs is printed.
 
-- the **median** time is more than **15 %** above the baseline, and stays above it
-  on two immediate re-runs of that benchmark, or
+Each tree's own `benchmark/benchmarks.jl` is loaded in a worker of its own (`-t 1`, its
+own `benchmark/` environment). Each benchmark is tuned on this tree and the base gets the
+same evals. Then, over `rounds` (15) rounds, every benchmark runs for 0.25 s on each side,
+and the side that goes first alternates. Each side keeps its minimum time and its smallest
+allocation count. The gate fails, naming each benchmark, when
+
+- `min(this) / min(base)` is above **1.10**, and stays above it on two fresh paired
+  measurements of that benchmark (each `rounds` rounds), or
 - the **allocation count** grew beyond the benchmark's measured run-to-run jitter
-  (0 for every benchmark except `displacement_tangent(10)`, `modal_tangent(1:3, 5)`,
-  `buckling_tangent(1, 5)` and `pdelta_tangent(5)`, see `ALLOC_JITTER`; modal_tangent:
-  44 898-44 906 over five runs on two commits, 7 Dec 2026; buckling_tangent 89 994-89 998
-  and pdelta_tangent 32 551-32 553 over twelve runs of unchanged Nonlinear code, 11 Dec 2026,
-  register A-49).
+  (`alloc_jitter`; 0 for most benchmarks), or
+- a base benchmark is **missing or throws** in this tree, unless this tree's `gate.toml`
+  names it in `removed` (a visible, reviewed removal; empty the list in the next commit).
 
-Allocated bytes are printed (as a ratio) but not gated; see below.
+Allocated bytes are printed (as a ratio) but not gated. Benchmarks new in this tree, removed
+by it, or throwing on the base are not gated; the log says "N benchmarks not gated: …" and
+lists each. Both sides share the machine at the same time, so the gate needs neither a quiet
+nor a reserved machine.
 
-The baseline is specific to the machine, Julia version and thread count, and
-`compare.jl` refuses to compare across them. To gate a branch on another machine,
-record a baseline from `main` there first and compare the branch with it:
+The gate compares each merge only with its base, so a slowdown under 10 % per merge can add
+up across merges; the absolute record (the speed ledger and this history) is the backstop
+for that creep.
+
+## The benchmark history: `baseline.json`
+
+The history is recorded on one reserved node type of the Engaging cluster, off the merge
+path: menegroth's `scripts/tools/cluster_gate.sh --record-baseline <asap-rev>` runs
 
 ```sh
-git switch main
-for i in 1 2 3 4 5; do julia -t 1 --project=benchmark benchmark/compare.jl --save-baseline --out=/tmp/run$i.json; done
+for i in 1 2 3 4 5; do julia --project=benchmark benchmark/compare.jl --save-baseline --out=/tmp/run$i.json; done
 julia --project=benchmark benchmark/compare.jl --merge-baseline /tmp/run*.json
-git switch branch && julia -t 1 --project=benchmark benchmark/compare.jl
 ```
 
-(`--save-baseline` alone records a single run; the merge makes the baseline the
-per-benchmark median over separate processes, which is far less noisy.)
-
-Commit a new `baseline.json` only with a change that is meant to move the numbers
-(a speed-up, or an accepted cost), and say so in the commit message.
+on a whole node of that type. Each run tunes every benchmark and runs it for 3 s in one
+worker on this tree; `baseline.json` is the per-benchmark median over the runs (smallest
+allocation count), with the machine it was recorded on. Commit a new `baseline.json` with
+a change that is meant to move the numbers, and say so in the commit message.
 
 ## What is measured
 
@@ -65,7 +89,24 @@ less on a shared machine.
 
 ## Noise and the threshold
 
-Current baseline: recorded at Asap main 12bdf6a (0.6.0) in piece 0 of the production
+**The paired gate (31 Dec 2026).** Measured on the Mac (Apple M5 Pro, 18 cores) while other
+sessions' Julia jobs held the load average at 35-75, far noisier than a cluster node:
+
+- Asap 1711cfc against itself (A/A, 15 rounds, 44 benchmarks, 48 min): first-pass ratios
+  0.59-1.29; 12 above 1.05 and 6 above 1.10. Every one fell back on a re-run, so the gate
+  passed even at 5 %.
+- 1711cfc with a planted slowdown (`global_K!(::Element)` computes the local stiffness twice)
+  against 1711cfc (5 rounds): the five frame `global_K!` kernels failed at 1.42-1.60 on all
+  three measurements; `frame/process!`, which calls it 3848 times, came out 1.07-1.17. At 5 %,
+  three unrelated benchmarks (`shell/process!`, `mesh/Shell(U-8 floor)`,
+  `strip_split_tangent(20x20 floor)`) also stayed above it through both re-runs; at 10 %,
+  none did.
+
+So the tolerance (`gate.toml`) is 10 %, with two confirming re-runs. Both tests should be repeated on the
+cluster's bench step, whose node is shared but far less loaded; if its A/A spread is a few
+per cent, the tolerance can come down.
+
+**The history.** Current baseline: recorded at Asap main 12bdf6a (0.6.0) in piece 0 of the production
 review, on the baseline machine (Apple M5 Pro, Julia 1.12.4, `-t 1`, one BLAS thread)
 over 8 runs of the whole suite, each in its own process, 2026-12-11, each run started
 only when no other Julia process was running (checked with `pgrep` before each run;
@@ -116,11 +157,9 @@ and 0 allocations, `shell/demands!` −36 % and `shell/recovery_map` −31 %;
 | tributary/strip_split(L  free edge  two holes  two axes) | 2.21 ms | 0.6 % | 5 703 | 454.5 KiB |
 | tributary/strip_split(L  two axes) | 1.22 ms | 0.5 % | 2 259 | 175.2 KiB |
 
-The tolerance and the re-run rule below were set from the first baseline (c914b3f,
-8 runs on 2026-12-03 with the machine shared with other Julia jobs, load average
-2-12), which was much noisier; they are kept.
-
-What this means for the gate:
+The stored-baseline gate this history used to serve (a 15 % tolerance on the median) was
+set from the first baseline (c914b3f, 8 runs on 2026-12-03, load average 2-12). Its noise
+notes still describe the suite:
 
 - **Time.** 15 of 21 benchmarks never moved more than 7 % from their median. The
   other six (the back-substitutions, the two derivative benchmarks, `solve!` and
@@ -143,7 +182,9 @@ What this means for the gate:
   runs). If a failure looks like such a spike (≈4×, on unrelated benchmarks), run
   the gate again before investigating.
 - **Allocations.** The counts were identical in all 8 runs for 20 of 21
-  benchmarks, so any growth fails. `displacement_tangent(10)` varies between runs
+  benchmarks, so any growth fails. The paired runs added `eigen/modal_analysis(10, 8k)`
+  (35 463-35 602 over four processes) and `eigen/solve_buckling!(6, 8k)` (see the eigen
+  group) to `gate.toml`'s `alloc_jitter`. `displacement_tangent(10)` varies between runs
   (by up to 6 in the first baseline, 397 091-397 097; by 2 at A-7 step 6, 339 949-339 951;
   an object-identity-dependent hash table in the seed handling is the likely cause),
   so it may grow by 6 before failing.
@@ -154,12 +195,9 @@ What this means for the gate:
 
 ## Why there is no gate in GitHub CI
 
-Timing is not gated in CI: shared runners vary by more than the tolerance. Neither
-are allocation counts: the baseline is per machine and Julia version (counts change
-with the Julia patch release, which CI's `1.12` floats over, and with the platform),
-there is no Linux baseline yet, and one benchmark is not deterministic. Allocation
-regressions are caught by `compare.jl` locally, and type instabilities, the usual
-cause of new allocations, by the JET job in CI (`test/test_type_stability.jl`).
+The paired gate runs in menegroth's cluster gate, not in GitHub CI: the full suite takes
+the better part of an hour per pair. Type instabilities, the usual cause of new
+allocations, are also caught by the JET job in CI (`test/test_type_stability.jl`).
 
 ### The eigen group (proposal 0066 T12, 24 Dec 2026)
 

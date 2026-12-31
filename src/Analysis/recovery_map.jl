@@ -285,10 +285,10 @@ factor `f` (docs/solve_plan.md §2.4):
   [`ShellCut`](@ref)s the rows' targets index.
 
 On a factor with a geometric stiffness the reaction rows use the matrix it solved,
-`S + K_G` (`r = (S + K_G)u − p`, from the factor's copy of `K_G`); displacement, deflection,
-spring and shell rows take it as they are. `:cut` and member force rows are refused on
+`S + K_G` (`r = (S + K_G)u − p`, from the factor's copy of `K_G`); displacement, spring and
+shell rows take it as they are. `:cut`, member force and `:deflection` rows are refused on
 every such factor (proposal 0062 Q5): a caller's `K_G` has first-order loads and no share
-per element. `:link_force` rows are refused there and with `geometric_stiffness` (below):
+per element (no member N, so no exact P-Δ in-span field; critic S2). `:link_force` rows are refused there and with `geometric_stiffness` (below):
 their second-order term is the chord term of
 [`unreduced_chord_geometric_stiffness`](@ref) at the slave (proposal 0096 §3.3). Second-order member forces come from `solve_pdelta!`'s state
 (`ElementInternalForces(element, model)`, register A-469).
@@ -549,9 +549,13 @@ function _check_row(model::Model, free::AbstractVector{<:Integer}, row::Recovery
 end
 
 """Scratch of [`recovery_map`](@ref), its own per call: the frame kernels' scratch, one
-station, a unit vector and the one-station kernel outputs."""
+station, a unit vector, the one-station kernel outputs, and the force kernel on the 12 unit
+vectors of the last (element, ξ) a force row was built at (`tab`, columns in `_FORCE_ROWS`
+order; `key` = (row target, ξ), target 0 before the first). The key does not name the model:
+the scratch must not outlive one `recovery_map` call."""
 _row_scratch() = (ws = _frame_scratch(), xs = [0.0], e = zeros(12), zero_u = zeros(12),
-                  fo = _forces_out(1), dout = _deflections_out(1))
+                  fo = _forces_out(1), dout = _deflections_out(1),
+                  tab = zeros(12, 6), key = Ref((0, 0.0)))
 
 """Row `d` of `Gᵀ S` (`S` without the shells for an `exclude_shells` factor, plus `Kg`: the
 factor's copy of `K_G` when it has one, the matrix it solved, or `recovery_map`'s
@@ -570,12 +574,36 @@ _factored_S(model::Model, f::StiffnessFactor) = f._exclude_shells ?
     _member_coefficients!(I, J, V, r, row, el, sc)
 
 R coefficients of member row `r`: the kernel on each unit vector `e_k` of `el`'s 12
-DOFs with no loads, pushed at `el.globalID[k]` (exact zeros are not stored).
+DOFs with no loads, pushed at `el.globalID[k]` (exact zeros are not stored). The force
+kernel gives all six force quantities at once, so a force row reads them from `sc.tab`,
+evaluated once per (element, ξ) run of rows (the same calls `_member_row` makes, so the
+same values); a deflection row evaluates its own.
 """
 function _member_coefficients!(I::Vector{Int}, J::Vector{Int}, V::Vector{Float64}, r::Int,
                                row::RecoveryRow, el::Element, sc)
     gid = el.globalID
     e = sc.e
+    qi = findfirst(==(row.quantity), _FORCE_ROWS)
+    if qi !== nothing
+        tab = sc.tab
+        key = (row.target, row.ξ)
+        if !isequal(sc.key[], key)                 # the same (element, station) as the last row
+            sc.xs[1] = row.ξ * el.length           # as `_member_row`
+            for k in 1:12
+                fill!(e, 0.0)
+                e[k] = 1.0
+                F = _internal_forces!(sc.fo, el, e, (), sc.xs, sc.ws)
+                tab[k, 1] = F.P[1]; tab[k, 2] = F.Vy[1]; tab[k, 3] = F.Vz[1]
+                tab[k, 4] = F.T[1]; tab[k, 5] = F.Mz[1]; tab[k, 6] = F.My[1]
+            end
+            sc.key[] = key
+        end
+        for k in 1:12
+            c = tab[k, qi]
+            c == 0.0 || (push!(I, r); push!(J, gid[k]); push!(V, c))
+        end
+        return nothing
+    end
     for k in 1:12
         fill!(e, 0.0)
         e[k] = 1.0
@@ -735,9 +763,15 @@ end
 """On a factor with a geometric stiffness, `:cut` and member force rows are refused (0062
 Q5, user decision 17 Dec 2026): the one second-order state is `solve_pdelta!`'s, read through
 `ElementInternalForces` and the element forces; a factor's `K_G` is a caller's matrix with
-first-order loads and no share per element."""
+first-order loads and no share per element. `:deflection` rows likewise (critic S2, 31 Dec
+2026): with no member N the exact P-Δ in-span field cannot be built."""
 function _check_no_geometric_rows(rows::AbstractVector{RecoveryRow})
     for (r, row) in enumerate(rows)
+        row.quantity === :deflection && throw(ArgumentError(
+            "recovery_map: row $r (:deflection) on a factor with a geometric stiffness: the " *
+            "factor carries no member axial force N, so the exact P-Δ in-span field cannot be " *
+            "built (proposal 0062 Q5). Read second-order member deflections from solve_pdelta!'s " *
+            "state (ElementDisplacements(element, model))."))
         (row.quantity === :cut || row.quantity in _FORCE_ROWS) && throw(ArgumentError(
             "recovery_map: row $r ($(row.quantity)) on a factor with a geometric stiffness: " *
             ":cut and member force rows are not defined through a caller's K_G (proposal 0062 " *
@@ -1447,8 +1481,8 @@ function _dual_shell(el::ShellTri3, idx::_SeedIndex)
     s = _dual_section(el, get(idx.shells, el, _ZERO_SHELL_SEED))
     Br = zeros(eltype(s.A), 8, 18)
     K = _shell_K_global(el, X, s, Br)
-    _check_primal_K(K, el.K, "shell element (id :$(el.id))")
-    _check_primal_K(Br, el._Br, "shell element (id :$(el.id)), resultant map")
+    _check_primal_K(K, el.K, "shell element", el)
+    _check_primal_K(Br, el._Br, "shell element", el, ", resultant map")
     E_G, _, _ = _shell_frame(X)
     return (X = X, K = K, Br = Br, x̂ = (E_G[1, 1], E_G[2, 1], E_G[3, 1]),
             ẑ = (E_G[1, 3], E_G[2, 3], E_G[3, 3]))

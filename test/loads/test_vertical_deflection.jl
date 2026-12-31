@@ -72,7 +72,7 @@ _vd_flex(el) = el.LCS[2][3]^2 / _VD_IX + el.LCS[3][3]^2 / _VD_IY
             dir in ((1.0, 0.0, 0.0), (-1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, -1.0, 0.0))
         model, el, loads = _vd_beam(L, w; dir, release, load)
         δ_exact = 5 * w * L^4 / 384 * _vd_flex(el) / _VD_E
-        prof = Asap.element_deflection_profile(el, model.u, loads; resolution = 21)
+        prof = Asap.element_deflection_profile(el, model, model.u, loads; resolution = 21)
         # Station 11 of 21 is midspan; downward is negative.
         @test prof[11] ≈ -δ_exact rtol = 1e-6
         @test abs(prof[1]) < 1e-12 && abs(prof[end]) < 1e-12
@@ -92,7 +92,7 @@ _vd_flex(el) = el.LCS[2][3]^2 / _VD_IX + el.LCS[3][3]^2 / _VD_IY
             dir in ((1.0, 0.0, 0.0), (-1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, -1.0, 0.0))
         model, el, loads = _vd_beam(L, w; dir, release = :fixedfixed, supports = :fixed, load)
         δ_exact = w * L^4 / 384 * _vd_flex(el) / _VD_E
-        prof = Asap.element_deflection_profile(el, model.u, loads; resolution = 21)
+        prof = Asap.element_deflection_profile(el, model, model.u, loads; resolution = 21)
         @test prof[11] ≈ -δ_exact rtol = 1e-6
     end
 
@@ -102,14 +102,14 @@ _vd_flex(el) = el.LCS[2][3]^2 / _VD_IX + el.LCS[3][3]^2 / _VD_IY
         roll == 0.0 && @test abs(el.LCS[3][3]) ≈ 1.0
         roll == pi / 2 && @test abs(el.LCS[2][3]) ≈ 1.0
         δ_exact = 5 * w * L^4 / 384 * _vd_flex(el) / _VD_E
-        prof = Asap.element_deflection_profile(el, model.u, loads; resolution = 21)
+        prof = Asap.element_deflection_profile(el, model, model.u, loads; resolution = 21)
         @test prof[11] ≈ -δ_exact rtol = 1e-6
     end
 
     @testset "loads of another element are refused" begin
         model, el, loads = _vd_beam(L, w)
         _, other, other_loads = _vd_beam(L, w)
-        @test_throws ArgumentError Asap.element_deflection_profile(el, model.u, other_loads)
+        @test_throws ArgumentError Asap.element_deflection_profile(el, model, model.u, other_loads)
         @test_throws DimensionMismatch Asap.element_max_deflections(model, zeros(3), loads)
     end
 
@@ -129,7 +129,7 @@ _vd_flex(el) = el.LCS[2][3]^2 / _VD_IX + el.LCS[3][3]^2 / _VD_IY
         model = Model([n1, n2], Asap.FrameElement[el], Asap.AbstractLoad[NodeForce(n2, [Px, 0.0, 0.0]), line])
         Asap._first_order_state!(model, "test")
         @test Asap.deflection_axis_local(el) === nothing
-        prof = Asap.element_deflection_profile(el, model.u, Asap.AbstractLoad[line]; resolution = 9)
+        prof = Asap.element_deflection_profile(el, model, model.u, Asap.AbstractLoad[line]; resolution = 9)
         zs = range(0.0, Lc, 9)
         δx = [Px * z^2 * (3Lc - z) / (6 * _VD_E * I) for z in zs]
         δy = [wy * z^2 * (6Lc^2 - 4Lc * z + z^2) / (24 * _VD_E * I) for z in zs]

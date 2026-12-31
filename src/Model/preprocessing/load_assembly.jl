@@ -197,9 +197,15 @@ Generate the nodal force vectors `model._P` (external) and `model._Pf` (fixed-en
 start a new load generation (`model._load_generation`): every `update!` mode and
 `process!` call this, so a solution written before belongs to an older generation and its
 readers refuse it (proposal 0060 §2.7a). A non-finite entry throws `ArgumentError` naming
-the load (`_throw_nonfinite_load`).
+the load (`_throw_nonfinite_load`). A load whose node, element or shell is not this
+model's (the object at its id, `===`) throws `ArgumentError` naming the load and that
+object before anything is added ([`_check_basis_load`](@ref), register A-32): its DOF
+indices would be another model's, read `@inbounds`.
 """
 function populate_loads!(model::Model)
+    for load in model.loads
+        _check_model_load(model, load)
+    end
     fill!(model._P, 0.0)
     fill!(model._Pf, 0.0)
 
@@ -232,6 +238,11 @@ refused where loads are assembled.
     end
     throw(ArgumentError("$who: the assembled loads are not finite (their sum overflows)."))
 end
+
+"""One load of `model.loads`, dispatched on its type (no boxed index; `loadID` is its place,
+`make_ids!`), checked by [`_check_basis_load`](@ref) (register A-32)."""
+_check_model_load(model::Model, load::AbstractLoad) =
+    _check_basis_load(model, load, load.loadID, "populate_loads!", "load")
 
 """The solution `model.u` now belongs to the loads of the current generation; the
 near-rigid recovery record of the previous `u` is cleared (`post_process!` writes the new

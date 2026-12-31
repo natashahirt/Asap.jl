@@ -432,15 +432,21 @@ const _SENS_PRIMAL_RTOL = 1e-10
 
 """Check one seeded (touched) element: its stored stiffness must match a fresh
 evaluation from its current geometry and properties. Only elements a seed touches are
-checked; this is not a whole-model staleness check."""
-function _check_primal_K(Kd, Kstored, what)
-    Kv = _tangent_value.(Kd)
-    norm(Kv .- Kstored) <= _SENS_PRIMAL_RTOL * norm(Kstored) || throw(ArgumentError(
+checked; this is not a whole-model staleness check. The element is named in the message
+as "`kind` (id :…)`suffix`", built only when the check fails."""
+function _check_primal_K(Kd, Kstored, kind::String, el, suffix::String = "")
+    D = _tangent_value.(Kd) .- Kstored              # one fused pass: the same entries
+    norm(D) <= _SENS_PRIMAL_RTOL * norm(Kstored) || _throw_primal_K(D, Kstored, kind, el, suffix)
+    return nothing
+end
+
+@noinline function _throw_primal_K(D, Kstored, kind::String, el, suffix::String)
+    what = "$kind (id :$(el.id))$suffix"
+    throw(ArgumentError(
         "sensitivity: the stored stiffness of $what does not match its current geometry " *
-        "and properties (relative difference $(norm(Kv .- Kstored) / norm(Kstored))). " *
+        "and properties (relative difference $(norm(D) / norm(Kstored))). " *
         "The derivative kernel and the stored primal disagree; edits are refused " *
         "earlier, by the edit log (0060 §2.9)."))
-    return nothing
 end
 
 # -----------------------------------------------------------------------------
@@ -487,14 +493,14 @@ function _dK_element(el::Element, idx::_SeedIndex, buf::_FrameKBuffers)
     Xs, Xe = _frame_dual_ends(el, idx)
     P = _frame_dual_props(el, idx)
     Kd = _frame_K_global!(buf, el, Xs, Xe, P...)        # buf.K, overwritten by the next element
-    _check_primal_K(Kd, el.K, "frame element (id :$(el.id))")
+    _check_primal_K(Kd, el.K, "frame element", el)
     return Kd
 end
 
 function _dK_element(el::ShellTri3, idx::_SeedIndex, ::_FrameKBuffers)
     Kd = _shell_K_global(el, _shell_dual_coords(el, idx),
                          _dual_section(el, get(idx.shells, el, _ZERO_SHELL_SEED)))
-    _check_primal_K(Kd, el.K, "shell element (id :$(el.id))")
+    _check_primal_K(Kd, el.K, "shell element", el)
     return Kd
 end
 

@@ -42,13 +42,16 @@ zero elsewhere; the force the support applies to the node. `G` is the model's ri
 reduction (`model._T`, proposal 0061), the one every solve of the model uses; the
 identity when nothing is tied. `geometric_stiffness` is the `K_G` the displacement was
 solved with (`solve_pdelta!` passes it): the reactions then balance the loads in the
-deformed configuration. See `_restrained_rows!`.
+deformed configuration. See `_restrained_rows!`. Without it on a `solve_pdelta!` state, the
+state is post-processed again with its own K_G (`_post_process_pdelta!`; critic S1 of A-778).
 
 The rows a near-rigid cluster owns (`model._recovery`, written by [`post_process!`](@ref);
 proposal 0107 §4.3) are then overwritten by the cluster's 256-bit solve: every restrained DOF
-whose `Gᵀ` row touches a flagged member's DOF.
+whose `Gᵀ` row touches a flagged member's DOF. Never on a second-order state (no record is live
+there; `solve_pdelta!` refuses a solved cluster, A-1086).
 """
 function reactions!(model::Model; geometric_stiffness = nothing)
+    geometric_stiffness === nothing && model._u_generation < 0 && (_post_process_pdelta!(model); return model.reactions)
     if length(model.reactions) == model.nDOFs
         fill!(model.reactions, 0.0)
     else
@@ -96,9 +99,14 @@ end
 The end-force kernel: `element.forces = R·(K·u_e + Q)` (local, at the nodes) for every
 frame element, `u_e` the element's entries of `model.u`. Geometric stiffness reads
 `element.forces[1]`. Shells have no `forces`. A member flagged near-rigid
-(`model._recovery`, proposal 0107 §5.1) takes `K·u_e` from its cluster's 256-bit solve.
+(`model._recovery`, proposal 0107 §5.1) takes `K·u_e` from its cluster's 256-bit solve. On a
+`solve_pdelta!` state the state is post-processed again with its own K_G
+(`_post_process_pdelta!`; critic S1 of A-778), whose first step is this kernel
+(`_post_process_elements!`).
 """
-function post_process_elements!(model::Model)
+post_process_elements!(model::Model) =
+    model._u_generation < 0 ? (_post_process_pdelta!(model); nothing) : _post_process_elements!(model)
+function _post_process_elements!(model::Model)
     u_e  = Vector{Float64}(undef, 12)  # Element displacement buffer
     Ku_e = Vector{Float64}(undef, 12)  # K * u buffer
     @inbounds for element in model.frame_elements
@@ -157,10 +165,12 @@ route. Throws `AsapAnalysisError(:recovery)` past the work backstop.
 The model's rigid links enter the reactions only (`Gᵀ`, see [`reactions!`](@ref)). A
 second-order state is post-processed by
 `solve_pdelta!` itself (`_post_process_pdelta!`), with the K_G of the state in the
-reactions and the element forces (register A-469).
+reactions and the element forces (register A-469); `post_process!` on it, whatever
+`targets`, post-processes it again the same way (all results, `:pdelta`; register A-778).
 """
 function post_process!(model::Model; targets::Symbol = :all)
     _check_solved(model, "post_process!")
+    model._u_generation > 0 || return (_post_process_pdelta!(model); nothing)   # A-778
     return _post_process!(model, targets, nothing)
 end
 

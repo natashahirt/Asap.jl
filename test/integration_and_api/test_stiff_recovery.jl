@@ -432,6 +432,12 @@ end
         @test all(k -> m.frame_elements[k].forces == f0[k], eachindex(f0))
         @test m.reactions[m._fixedDOFs] == R0
         @test solve_pdelta!(m) isa Any                 # M26: all skipped, so P-Δ runs
+        # On the P-Δ state no record is live (nothing routes with K_G), and post_process!
+        # re-post-processes it with its own K_G (A-778), the same results
+        @test Asap._live_recovery(m) === nothing
+        r2 = copy(m.reactions); f2 = [copy(el.forces) for el in m.frame_elements]
+        post_process!(m)
+        @test m.reactions == r2 && all(k -> m.frame_elements[k].forces == f2[k], eachindex(f2))
         # A whole-model flood (round-2 model 291: every member flagged; its two springs are
         # grounded, so they hold no boundary and the ring is empty): solved. Skipped on the
         # springs' k·δ, its error was 7.9e-8 against e + floor = 6.8e-8 (critic, cc8a477).

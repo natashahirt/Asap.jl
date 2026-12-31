@@ -313,31 +313,42 @@ end
 A basis load must be of `model` (docs/solve_plan.md §2.2, S4): a node load's node is
 `model.nodes[nodeID]`, a member load's element is the model's frame element at its
 `elementID`, an `AreaLoad`'s shells are the model's shell elements. Throws
-`ArgumentError` naming the caller `who`, the load and the basis column.
+`ArgumentError` naming the caller `who`, the load and the basis column (`what` `j`;
+`populate_loads!` passes `"load"` and the load's place in `model.loads`, register A-32).
 """
-function _check_basis_load(model::Model, load::NodeLoad, j::Int, who::String)
+function _check_basis_load(model::Model, load::NodeLoad, j::Int, who::String,
+                           what::String = "basis column")
     _is_model_node(model, load.node) || throw(ArgumentError(
-        "$who: basis column $j, $(nameof(typeof(load))) :$(load.id): its node is " *
+        "$who: $what $j, $(nameof(typeof(load))) :$(load.id): its node is " *
         "not a node of this model."))
     return nothing
 end
-function _check_basis_load(model::Model, load::ElementLoad, j::Int, who::String)
+function _check_basis_load(model::Model, load::ElementLoad, j::Int, who::String,
+                           what::String = "basis column")
     el = load.element
     _is_model_frame_element(model, el) || throw(ArgumentError(
-        "$who: basis column $j, $(nameof(typeof(load))) :$(load.id): its element " *
+        "$who: $what $j, $(nameof(typeof(load))) :$(load.id): its element " *
         "(id :$(el.id)) is not a frame element of this model."))
     return nothing
 end
-function _check_basis_load(model::Model, load::AreaLoad, j::Int, who::String)
-    for sh in load.shells
-        _is_model_shell(model, sh) || throw(ArgumentError(
-            "$who: basis column $j, AreaLoad :$(load.id): shell (id :$(sh.id)) is " *
-            "not a shell element of this model."))
-    end
+function _check_basis_load(model::Model, load::AreaLoad, j::Int, who::String,
+                           what::String = "basis column")
+    k = _first_foreign_shell(model, parent(load.shells))   # barrier: `shells` is abstract
+    k == 0 || throw(ArgumentError(
+        "$who: $what $j, AreaLoad :$(load.id): shell (id :$(load.shells[k].id)) is " *
+        "not a shell element of this model."))
     return nothing
 end
-_check_basis_load(::Model, load::AbstractLoad, j::Int, who::String) = throw(ArgumentError(
-    "$who: basis column $j: a $(nameof(typeof(load))) is not a supported load."))
+"""The index of the first of `shells` that is not a shell element of `model`; 0 if none."""
+function _first_foreign_shell(model::Model, shells::AbstractVector{S}) where {S}
+    for (k, sh) in enumerate(shells)
+        _is_model_shell(model, sh) || return k
+    end
+    return 0
+end
+_check_basis_load(::Model, load::AbstractLoad, j::Int, who::String,
+                  what::String = "basis column") = throw(ArgumentError(
+    "$who: $what $j: a $(nameof(typeof(load))) is not a supported load."))
 
 function _is_model_node(model::Model, node)
     i = node.nodeID

@@ -58,10 +58,11 @@ function _any_flagged(model::Model, u::AbstractVector{Float64}, Fr::Float64, Mr:
     return false
 end
 
-"""`model._recovery` if written at the current edit counts, else `nothing` (0107 §5.1)."""
+"""`model._recovery` if written at the current edit counts for a first-order `u`, else
+`nothing` (0107 §5.1; a `solve_pdelta!` state has none, A-1086)."""
 @inline function _live_recovery(model::Model)
     rec = model._recovery
-    (rec === nothing || rec.edits != _counts(model._log)) && return nothing
+    (rec === nothing || model._u_generation <= 0 || rec.edits != _counts(model._log)) && return nothing
     return rec
 end
 
@@ -879,14 +880,14 @@ widened exactly), after the stored-vs-recomputed check."""
 function _dK_big(el::Element, idx, buf, bufB)
     Xs, Xe = _frame_dual_ends(el, idx)
     K = copy(_frame_K_global!(bufB, el, _big_dual.(Xs), _big_dual.(Xe), map(_big_dual, _frame_dual_props(el, idx))...))
-    _check_primal_K(K, el.K, "frame element (id :$(el.id))")
+    _check_primal_K(K, el.K, "frame element", el)
     return K
 end
 function _dK_big(el::ShellTri3, idx, buf, bufB)
     s = _dual_section(el, get(idx.shells, el, _ZERO_SHELL_SEED))
     sB = (A = _big_dual.(s.A), B = _big_dual.(s.B), D = _big_dual.(s.D), As = _big_dual.(s.As), need = s.need)
     K = _shell_K_global(el, _big_dual.(_shell_dual_coords(el, idx)), sB)
-    _check_primal_K(K, el.K, "shell element (id :$(el.id))")
+    _check_primal_K(K, el.K, "shell element", el)
     return K
 end
 _dK_big(el::Spring, idx, buf, bufB) = _big_dual.(_dK_element(el, idx, buf))

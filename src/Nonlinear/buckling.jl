@@ -493,11 +493,32 @@ end
 _element_J0(el::Element{R}, N::Float64) where {R} =
     _member_J0(R, el.length, N, _frame_EI(el), _shear_params(el))
 
+"""
+    _on_release(f, el) -> f(el)
+
+`f(el)` with `el` at its concrete type, one branch per release type: the per-element loops of
+the buckling solve run over the model's abstract frame vector, and a dynamic call there
+boxes its `Float64` arguments and its result (6.4M allocations per `solve_buckling!` on the
+8k-DOF benchmark frame). The elements keep their order and the calls are the same, so the
+results are too. A frame element of another type falls through to the dynamic call.
+"""
+@inline function _on_release(f::F, el::FrameElement) where {F}
+    el isa Element{FixedFixed} && return f(el)
+    el isa Element{FixedFree} && return f(el)
+    el isa Element{FreeFixed} && return f(el)
+    el isa Element{FreeFree} && return f(el)
+    el isa Element{Joist} && return f(el)
+    el isa Element{FixedFreeTorsion} && return f(el)
+    el isa Element{FreeFixedTorsion} && return f(el)
+    return f(el)
+end
+
 """J₀(λ) = Σ_e J₀,e(λN⁰_e) (0062 §4.2)."""
 function _buckling_J0(prob::_BucklingProblem, λ::Float64)
     J = 0
     for (e, el) in enumerate(prob.model.frame_elements)
-        J += _element_J0(el, λ * prob.N0[e])
+        N = λ * prob.N0[e]
+        J += _on_release(x -> _element_J0(x, N), el)::Int
     end
     return J
 end
@@ -527,7 +548,8 @@ function _buckling_K_free(prob::_BucklingProblem, λ::Float64; deriv::Bool = fal
     for (e, el) in enumerate(prob.model.frame_elements)
         s = at[e]
         mask = ((on(s[1][1]), on(s[1][2])), (on(s[2][1]), on(s[2][2])))
-        _add_buckling_Ke!(nz, buf, el, λ, prob.N0[e], ws, view(prob.slot, :, e), deriv, mask)
+        N0, sl = prob.N0[e], view(prob.slot, :, e)
+        _on_release(x -> _add_buckling_Ke!(nz, buf, x, λ, N0, ws, sl, deriv, mask), el)
     end
     vals = deriv ? nz .+ prob.Kgnz : prob.Snz .+ nz .+ λ .* prob.Kgnz
     n = length(prob.free)
@@ -613,8 +635,9 @@ function _border_state(prob::_BucklingProblem, λ::Float64, deriv::Bool = false)
     dv = zeros(m)
     for i in 1:m
         e = bd.elem[i]
-        act[i], dv[i] = _slot_pivot(prob.model.frame_elements[e], bd.plane[i], bd.term[i],
-                                    prob.N0[e], λ, bd.k[i], deriv)
+        p, t, N0, k = bd.plane[i], bd.term[i], prob.N0[e], bd.k[i]
+        act[i], dv[i] = _on_release(x -> _slot_pivot(x, p, t, N0, λ, k, deriv),
+                                    prob.model.frame_elements[e])::Tuple{Bool, Float64}
     end
     return act, dv
 end
@@ -744,16 +767,22 @@ function _first_J0_jump(prob::_BucklingProblem, a::Float64, b::Float64)
     p = Inf
     for (e, el) in enumerate(prob.model.frame_elements)
         N0 = prob.N0[e]
-        Ja = _element_J0(el, a * N0)
-        _element_J0(el, b * N0) == Ja && continue
-        lo, hi = a, b
-        while hi - lo > _BUCKLING_TAU / 8 * hi
-            mid = (lo + hi) / 2
-            _element_J0(el, mid * N0) == Ja ? (lo = mid) : (hi = mid)
-        end
-        p = min(p, hi)
+        p = min(p, _on_release(x -> _element_J0_jump(x, N0, a, b), el)::Float64)
     end
     return isfinite(p) ? p : nothing
+end
+
+"""The first point of change of one element's J₀ on `(a, b]` for [`_first_J0_jump`](@ref),
+or `Inf` when it does not change."""
+function _element_J0_jump(el::Element, N0::Float64, a::Float64, b::Float64)
+    Ja = _element_J0(el, a * N0)
+    _element_J0(el, b * N0) == Ja && return Inf
+    lo, hi = a, b
+    while hi - lo > _BUCKLING_TAU / 8 * hi
+        mid = (lo + hi) / 2
+        _element_J0(el, mid * N0) == Ja ? (lo = mid) : (hi = mid)
+    end
+    return hi
 end
 
 """The roots found so far, and what the search needs: `n` wanted, the pencil's estimates and

@@ -7,12 +7,14 @@ point is added on the chain, so the new triangles splice into the mesh around it
 Checked: each chain segment is an edge of exactly one new triangle; the triangles
 tile the chain polygon (area) and each patch (tagged area); two calls give the same
 mesh; bad input throws; a regular square chain gives no angle under 20°; a remeshed
-zone spliced into a solved plate solves as a fresh model of the same triangles.
+zone spliced into a solved plate solves as a fresh model of the same triangles;
+`interior_nodes` (A-1087): a column Node is kept as itself, `footprint_links` ties the
+rebuilt zone to it, bad interior Nodes throw, and the default leaves the mesh unchanged.
 =#
 
 using Test
 using Asap
-using Asap: get_nodes, remesh_region, shell_shape_ok   # internal (0067: not exported)
+using Asap: get_nodes, remesh_region, shell_shape_ok, footprint_links   # internal (0067: not exported)
 using LinearAlgebra
 
 _plan_area(s) = (p = [nd.position for nd in s.nodes];
@@ -90,6 +92,12 @@ end
         bare = _chain([(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)], 1)
         @test_throws "fail shell_shape_ok with min_angle = 20.0°" remesh_region(bare, sec;
             target_edge_length = 0.25, min_angle = amin)
+        # A shape refusal is an analysis error, not bad input: the engine rebuilds (A-1087).
+        e = try remesh_region(bare, sec; target_edge_length = 0.25, min_angle = amin) catch x; x end
+        @test e isa AsapAnalysisError && e.kind === :zone_shape
+        @test e.data.zones == Symbol[] && e.data.min_angle == amin
+        @test length(e.data.worst) == 1 && length(e.data.worst[1]) == 3
+        @test all(p -> p isa NTuple{3, Float64} && p[3] == 0.0, e.data.worst[1])
         # The same square with chain nodes every h passes.
         shells = remesh_region(_chain([(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)], 16), sec;
                                target_edge_length = 0.25, min_angle = amin)
@@ -213,5 +221,138 @@ end
         @test norm(model.u - fresh.u) <= 1e-10 * norm(fresh.u)
         @test norm(model.reactions - fresh.reactions) <= 1e-10 * norm(fresh.reactions)
         @test sum(model.reactions[3:6:end]) ≈ q * 16.0 rtol = 1e-10
+    end
+
+    @testset "interior_nodes: a column Node kept through a rebuild (A-1087)" begin
+        corners = [Node([0.0, 0.0, 0.0], :pinned), Node([4.0, 0.0, 0.0], :pinned),
+                   Node([4.0, 4.0, 0.0], :pinned), Node([0.0, 4.0, 0.0], :pinned)]
+        plate = Shell(corners, sec; edge_support_type = :pinned, target_edge_length = 0.5)  # nodes every 0.5 m
+        at(x, y) = only(nd for nd in get_nodes(plate) if hypot(nd.position[1] - x, nd.position[2] - y) < 1e-9)
+        ring = [(1.0, 1.0), (3.0, 1.0), (3.0, 3.0), (1.0, 3.0)]
+        chain = Node[]
+        for i in 1:4, k in 0:3
+            a, b = ring[i], ring[mod1(i + 1, 4)]
+            push!(chain, at(a[1] + k / 4 * (b[1] - a[1]), a[2] + k / 4 * (b[2] - a[2])))
+        end
+        push!(chain, chain[1])
+        col = at(2.0, 2.0)
+        pos = col.position
+        patch = ShellPatch(2.0, 2.0, 0.4, 0.4, stiff; id = :col)
+        new = remesh_region(chain, sec; target_edge_length = 0.3, min_angle = amin, patches = [patch],
+                            interior_nodes = [col])
+        @test any(s -> any(nd -> nd === col, s.nodes), new)          # the same object, not a copy
+        @test col.position === pos && col.position == (2.0, 2.0, 0.0) # at its own position
+        @test count(nd -> nd === col, get_nodes(new)) == 1
+        @test all(==(1), _segment_uses(new, chain))
+        @test sum(_plan_area, new) ≈ 4.0 rtol = 1e-12
+        @test sum(_plan_area(s) for s in new if s.id == :col) ≈ 0.16 rtol = 1e-12
+        links = footprint_links(new, col, patch.vertices)
+        @test !isempty(links) && all(l -> l.nodeA === col, links)
+
+        # Spliced into the plate: the column Node is one model node and the model solves.
+        incenter(s) = all(1 < sum(nd.position[j] for nd in s.nodes) / 3 < 3 for j in 1:2)
+        spliced = [filter(!incenter, plate); new]
+        model = Model(get_nodes(spliced), spliced, Asap.AbstractLoad[AreaLoad(spliced, 5e3)])
+        @test count(nd -> nd === col, model.nodes) == 1
+        append!(model.links, links)
+        Asap._first_order_state!(model, "test")
+        @test sum(model.reactions[3:6:end]) ≈ 5e3 * 16.0 rtol = 1e-10
+
+        # Refusals, each naming the node and its position.
+        rr(nds; kw...) = remesh_region(chain, sec; target_edge_length = 0.3, min_angle = amin,
+                                       interior_nodes = nds, kw...)
+        @test_throws r"at \(5\.0, 2\.0, 0\.0\) m is not strictly inside" rr([Node([5.0, 2.0, 0.0], :free)])
+        @test_throws r"at \(3\.0, 2\.2, 0\.0\) m is not strictly inside" rr([Node([3.0, 2.2, 0.0], :free)])  # on the chain
+        @test_throws r"is not strictly inside" rr([chain[3]])                                                    # a chain Node
+        @test_throws r"at \(2\.999999.*, 2\.2, 0\.0\) m is not strictly inside" rr([Node([3.0 - 5e-7, 2.2, 0.0], :free)])  # within 1e-6 m
+        @test_throws r"at \(2\.0, 2\.2, 0\.0\) m is on a patch or region outline" rr([Node([2.0, 2.2, 0.0], :free)];
+            patches = [patch])
+        @test_throws r"at \(1\.5, 1\.7, 0\.0\) m is on a patch or region outline" rr([Node([1.5, 1.7, 0.0], :free)];
+            regions = [ShellRegion([(1.5, 1.5), (2.5, 1.5), (2.5, 2.5), (1.5, 2.5)]; id = :r, family = :f)])
+        @test_throws r"at \(2\.0, 2\.0, 0\.0\) m is given twice" rr([col, col])
+        @test_throws r"nodes closer than 1e-6 m share a mesh point" rr([col, Node([2.0 + 5e-7, 2.0, 0.0], :free)])
+        @test_throws r"not on the shell plane" rr([Node([2.0, 2.0, 0.01], :free)])
+
+        # An off-centre column is meshed (critic of 5d064ad: grid points 0.3h from the Node
+        # threw 20° at 16–32 of these 81 positions per h; _NODE_CLEARANCE = 0.5).
+        for h in (0.35, 0.3, 0.25, 0.2), ox in range(-0.2, 0.2; length = 9), oy in range(-0.2, 0.2; length = 9)
+            nd = Node([2.0 + ox, 2.0 + oy, 0.0], :free)
+            sh = remesh_region(chain, sec; target_edge_length = h, min_angle = 1e-6, interior_nodes = [nd])
+            @test all(s -> shell_shape_ok(s, amin; normal = up), sh) && any(s -> any(x -> x === nd, s.nodes), sh)
+        end
+
+        # A Node welded away by a sliver throws (it is protected), never vanishes: two
+        # Nodes 1.5e-6 m apart (outside the 1e-6 m merge) in a 4 cm zone.
+        tiny = _chain([(0.0, 0.0), (0.04, 0.0), (0.04, 0.04), (0.0, 0.04)], 4)
+        @test_throws r"in no mesh triangle \(welded to the node" remesh_region(tiny, sec; target_edge_length = 0.01,
+            min_angle = 1e-6, interior_nodes = [Node([0.02, 0.02, 0.0], :free), Node([0.02 + 1.5e-6, 0.02, 0.0], :free)])
+
+        # The default: an empty interior_nodes gives the mesh of a call without it.
+        key(sh) = [([nd.position for nd in s.nodes], [nd in Base.IdSet{Node}(chain) for nd in s.nodes]) for s in sh]
+        @test isequal(key(remesh_region(chain, sec; target_edge_length = 0.3, min_angle = amin, patches = [patch])),
+                      key(remesh_region(chain, sec; target_edge_length = 0.3, min_angle = amin, patches = [patch],
+                                        interior_nodes = Node[])))
+    end
+
+    @testset "interior_nodes on constrained lines are line vertices (A-1087 amendment)" begin
+        # The engine's column Nodes sit on cell and panel lines (sp_problem, 2×2 bays): the
+        # line is split at the Node, so its mesh edges run exactly through the Node.
+        chain = _chain([(1.0, 1.0), (3.0, 1.0), (3.0, 3.0), (1.0, 3.0)], 4)   # chain Nodes every 0.5 m
+        on(p, a, b) = Asap._point_segment_distance((p[1], p[2]), a, b) < 1e-9
+        # an edge from `nd` along a → b (a mesh edge of the line ends at the Node)
+        leaves(shells, nd, a, b) = any(s -> any(j -> (s.nodes[j] === nd && on(s.nodes[mod1(j + 1, 3)].position, a, b)) ||
+                                                    (s.nodes[mod1(j + 1, 3)] === nd && on(s.nodes[j].position, a, b)), 1:3), shells)
+
+        # At the crossing of two lines that run chain Node to chain Node; one line has a
+        # vertex 5e-7 m off the Node, which merges onto it.
+        col = Node([2.0, 2.0, 0.0], :fixed)
+        lines = [[(1.0, 2.0), (2.0 + 5e-7, 2.0), (3.0, 2.0)], [(2.0, 1.0), (2.0, 3.0)]]
+        for h in (0.3, 0.25)
+            sh = remesh_region(chain, sec; target_edge_length = h, min_angle = amin, constrained_lines = lines,
+                               interior_nodes = [col])
+            @test count(nd -> nd === col, get_nodes(sh)) == 1 && col.position == (2.0, 2.0, 0.0)
+            c = (2.0, 2.0)
+            for e in ((1.0, 2.0), (3.0, 2.0), (2.0, 1.0), (2.0, 3.0))   # each half-line: whole, and ending at the Node
+                @test _edge_length_on(sh, e, c) ≈ 1.0 rtol = 1e-12
+                @test leaves(sh, col, c, e)
+            end
+            cells = [ShellRegion([(x, y), (x + 1, y), (x + 1, y + 1), (x, y + 1)]; id = Symbol(:c, x, y), family = :cells)
+                     for x in (1.0, 2.0) for y in (1.0, 2.0)]
+            fam = Asap.region_triangles(sh, cells)[:cells]
+            for k in 1:4
+                @test sum(_plan_area(sh[e]) for e in findall(==(k), fam)) ≈ 1.0 rtol = 1e-12
+            end
+            @test sum(_plan_area, sh) ≈ 4.0 rtol = 1e-12
+            @test all(s -> shell_shape_ok(s, amin; normal = up), sh)
+        end
+
+        # On one slanted line, away from any crossing and any vertex.
+        nd = Node([1.6, 1.6, 0.0], :free)
+        sh = remesh_region(chain, sec; target_edge_length = 0.3, min_angle = amin,
+                           constrained_lines = [[(1.0, 1.0), (3.0, 3.0)]], interior_nodes = [nd])
+        @test count(x -> x === nd, get_nodes(sh)) == 1
+        @test _edge_length_on(sh, (1.0, 1.0), (1.6, 1.6)) ≈ hypot(0.6, 0.6) rtol = 1e-12
+        @test _edge_length_on(sh, (1.6, 1.6), (3.0, 3.0)) ≈ hypot(1.4, 1.4) rtol = 1e-12
+        @test leaves(sh, nd, (1.6, 1.6), (1.0, 1.0)) && leaves(sh, nd, (1.6, 1.6), (3.0, 3.0))
+        @test sum(_plan_area, sh) ≈ 4.0 rtol = 1e-12
+
+        # A Node 4e-7 m off a line (round-off in the caller's coordinates) is still its
+        # vertex: the line bends through the Node, with no sliver beside it.
+        for (nd, line) in ((Node([1.7, 2.0 + 4e-7, 0.0], :free), [(1.0, 2.0), (3.0, 2.0)]),
+                           (Node([1.6, 1.6 + 4e-7, 0.0], :free), [(1.0, 1.0), (3.0, 3.0)]))
+            sh = remesh_region(chain, sec; target_edge_length = 0.3, min_angle = amin,
+                               constrained_lines = [line], interior_nodes = [nd])
+            p = (nd.position[1], nd.position[2])
+            near(q, a, b) = Asap._point_segment_distance((q[1], q[2]), a, b) < 1e-6
+            @test any(s -> any(j -> s.nodes[j] === nd && near(s.nodes[mod1(j + 1, 3)].position, line...) &&
+                                    s.nodes[mod1(j + 1, 3)].position[1] < p[1], 1:3) ||
+                               any(j -> s.nodes[mod1(j + 1, 3)] === nd && near(s.nodes[j].position, line...) &&
+                                        s.nodes[j].position[1] < p[1], 1:3), sh)      # a line edge to the left
+            @test any(s -> any(j -> s.nodes[j] === nd && near(s.nodes[mod1(j + 1, 3)].position, line...) &&
+                                    s.nodes[mod1(j + 1, 3)].position[1] > p[1], 1:3) ||
+                               any(j -> s.nodes[mod1(j + 1, 3)] === nd && near(s.nodes[j].position, line...) &&
+                                        s.nodes[j].position[1] > p[1], 1:3), sh)      # and to the right
+            @test sum(_plan_area, sh) ≈ 4.0 rtol = 1e-12
+        end
     end
 end

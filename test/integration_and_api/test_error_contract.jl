@@ -15,7 +15,9 @@ using Asap
     shsec = ShellSection(; t = 0.01, E = 200e9, ν = 0.3, ρ = 0.0)
 
     @testset "the analysis-error kinds and the abstract types the engine reads are exported (P4)" begin
-        @test ANALYSIS_ERROR_KINDS == (:mechanism, :indefinite, :equilibrium, :nonconvergence, :recovery)   # :recovery: 0107
+        # :zone_shape added in Asap 1.3.0 (register A-1087, the engine's request: move_zones! step 2);
+        # :recovery: proposal 0107 (A-1083)
+        @test ANALYSIS_ERROR_KINDS == (:mechanism, :indefinite, :equilibrium, :nonconvergence, :zone_shape, :recovery)
         @test all(n -> n in names(Asap), (:ANALYSIS_ERROR_KINDS, :FrameElement, :ElementLoad))
     end
 
@@ -44,6 +46,7 @@ using Asap
         shell() = (m = Model([a, b, c], ShellTri3[ShellTri3((a, b, c), shsec)], AbstractLoad[]); process!(m); m)
         @test_throws ArgumentError modal_analysis(frame())
         @test_throws ArgumentError solve_buckling!(frame())
+        @test_throws ArgumentError solve_pdelta!(frame())          # A-955: was PDeltaResult(0, NaN)
         @test_throws ArgumentError solve_buckling!(shell(), [-1.0, 0.0, 0.0])
         # the σ path names the cause, not "ask for 1 to 0" (critic B5)
         @test_throws "no free DOFs" solve_buckling!(shell(), [-1.0, 0.0, 0.0])
