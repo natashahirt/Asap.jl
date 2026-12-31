@@ -366,6 +366,7 @@ function recovery_map(model::Model, f::StiffnessFactor,
     end
     nr = length(rows)
     I = Int[]; J = Int[]; V = Float64[]
+    sizehint!(I, 12nr); sizehint!(J, 12nr); sizehint!(V, 12nr)   # a member row has ≤ 12 entries
     C = zeros(nr, length(basis))
     St = nothing                                  # (Gᵀ S)ᵀ: column d is row d of Gᵀ S
     Sl = nothing                                  # (S + K_G)ᵀ: column d is row d of S + K_G
