@@ -450,7 +450,7 @@ with id `id`.
   `(0, π/3]`). Every new triangle is checked with [`shell_shape_ok`](@ref) against
   +z; if any fails, the call throws `AsapAnalysisError(:zone_shape, …)` naming the worst
   triangle, as `move_zones!` does (A-1087). `remesh_region` has no zone id, so
-  `data.zones` is empty; the caller knows which zone it rebuilt.
+  `data.zones` is empty: the caller names the zone (one call per zone).
 - `patches`, `regions`, `constrained_lines`: as in `Shell` (plan coordinates, m).
   Patch and region outlines are mesh edges, so each patch's tagged area is exact. A
   remeshed region is part of a mesh, so `region_triangles` is not run here; run it on
