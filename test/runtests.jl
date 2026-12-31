@@ -24,6 +24,7 @@ empty!(REFERENCE_ROWS)   # 0023 D164b: the published-reference rows of this run
     include("test_engine_surface.jl")        # 0067 P7: the engine check (snapshot/check_engine_surface.jl)
     # Core functionality
     include("core.jl")
+    include("speed/test_exact_assembly.jl")  # B6.speed-pass: exact faster assembly
     include("edit_log/test_edit_log.jl")      # proposal 0060: edit tracking
     include("edit_log/test_readers.jl")       # proposal 0060: readers and derived objects
     include("edit_log/test_threads.jl")       # proposal 0060: T7, writes from many tasks
