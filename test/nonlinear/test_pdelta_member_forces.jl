@@ -235,6 +235,48 @@ end
         @test H.Mz != ElementInternalForces(e2, m2; resolution = 7).Mz   # the line load is left out
     end
 
+    @testset "3d. member displacements on a P-Δ state are the exact field (A-718)" begin
+        # A pinned-pinned column of length L under axial compression P and a uniform lateral
+        # load w, one element. Bernoulli–Euler, k² = P/EI: EI·v″ = −(w·x(L − x)/2 + P·v),
+        # v(0) = v(L) = 0, so (Timoshenko & Gere, Theory of Elastic Stability, ch. 1,
+        # beam-column under a uniform load; the derivation above)
+        #     v(L/2) = w(sec(kL/2) − 1)/(P k²) − wL²/(8P).
+        L, E, I, w = 6.0, 200e9, 1e-5, 1.0e3                              # m, Pa, m⁴, N/m
+        sec = Section(; A = 1.0, E, G = 77e9, Iz = I, Iy = I, J = 1e-5, ρ = 7850.0)
+        P = 0.5 * π^2 * E * I / L^2                                       # N: half the Euler load
+        k = sqrt(P / (E * I))
+        vmid = w * (1 / cos(k * L / 2) - 1) / (P * k^2) - w * L^2 / (8P)
+        n = [Node([0.0, 0, 0], [false, false, false, true, true, false]),
+             Node([0.0, 0, L], [false, false, true, true, true, true])]
+        el = Element(n[1], n[2], sec)
+        ll = LineLoad(el, [w, 0.0, 0.0])
+        m = Model(n, Element[el], Asap.AbstractLoad[ll, NodeForce(n[2], [0.0, 0.0, -P])])
+        solve_pdelta!(m; max_iter = 100, tol = 1e-13)
+        D = Asap.ElementDisplacements(el, m; resolution = 3)
+        mid(D) = max(abs(D.ulocal[2, 2]), abs(D.ulocal[3, 2]))
+        @test mid(D) ≈ vmid rtol = 1e-8
+        # The first-order in-span shape on the same (exact) end rotations misses part of the
+        # P-δ amplification: 0.89 of v(L/2) here, the value ElementDisplacements gave before A-718.
+        o = Asap._deflections!(Asap._deflections_out(3), el, m.u[el.globalID], [ll],
+                               range(0, L, 3), Asap._frame_scratch())
+        @test max(abs(o.Dy[2]), abs(o.Dz[2])) < 0.95 * vmid
+        # (element, model, loads): the solved loads give the same field; ElementForceAndDisplacement too.
+        @test Asap.ElementDisplacements(el, m, Asap.AbstractLoad[ll]; resolution = 3).ulocal == D.ulocal
+        @test Asap.ElementForceAndDisplacement(el, m, Asap.AbstractLoad[ll]; resolution = 3).displacements.ulocal == D.ulocal
+        err = try Asap.ElementDisplacements(el, m, Asap.AbstractLoad[]); nothing catch e; e end
+        @test err isa ArgumentError && occursin("do not superpose", err.msg)
+        # A linear state: any subset, the first-order kernel, bitwise.
+        Asap._first_order_state!(m, "test")
+        for loads in (Asap.AbstractLoad[], Asap.AbstractLoad[ll])
+            o1 = Asap._deflections!(Asap._deflections_out(3), el, m.u[el.globalID], loads,
+                                    range(0, L, 3), Asap._frame_scratch())
+            D1 = Asap.ElementDisplacements(el, m, loads; resolution = 3)
+            @test D1.ulocal == permutedims(hcat(o1.Dx, o1.Dy, o1.Dz))
+        end
+        @test Asap.ElementDisplacements(el, m; resolution = 3).ulocal ==
+              Asap.ElementDisplacements(el, m, Asap.AbstractLoad[ll]; resolution = 3).ulocal
+    end
+
     @testset "3c. one-pass K_G assembly = the entry-by-entry insertion (A-708)" begin
         # The insertion assembly the code used before A-708: the oracle.
         function insertion(n, contributions)

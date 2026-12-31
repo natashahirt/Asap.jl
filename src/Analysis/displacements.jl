@@ -339,33 +339,49 @@ end
 """
     ElementDisplacements(element::Element, model; resolution = 20)
 
-Get the local/global displacements of an element
+Local and global displacements of a frame element from a solved model (`model.u` and the
+model's member loads on the element). On a second-order state (`solve_pdelta!`,
+`model._reactions_from === :pdelta`) the in-span field is the exact one at the element's
+axial force ([`_deflections_exact!`](@ref), 0062 §2.7), as the station moments of
+`ElementInternalForces` (register A-718).
 """
 function ElementDisplacements(element::AbstractElement, model::Model; resolution = 20)
     _check_solved(model, "ElementDisplacements")
-    element_loads = get_elemental_loads(model)
-    return ElementDisplacements(element, element_loads[element.elementID]; resolution=resolution)
+    loads = get_elemental_loads(model)[element.elementID]
+    N = model._reactions_from === :pdelta ? (_element_axial_force(element.forces),) : nothing
+    return _element_displacements((element,), (loads,), resolution, resolution, N)
 end
 
 """
-    ElementDisplacements(element, loads; resolution=20)
+    ElementDisplacements(element, model, loads; resolution = 20)
 
-Local and global displacements of `element` from its nodes' `displacement` fields and
-the member loads `loads` ([`_deflections!`](@ref)).
+Local and global displacements of a frame element of `model` from its nodes'
+`displacement` fields and the member loads `loads` ([`_deflections!`](@ref)). On a linear
+state `loads` may be any subset of the element's loads. On a second-order state
+(`solve_pdelta!`) the field is the exact one, as `ElementDisplacements(element, model)`,
+and `loads` must be the element's solved loads; any other subset is refused, as for
+`ElementInternalForces` (register A-707, A-718).
 """
-function ElementDisplacements(element::AbstractElement, loads_for_elem::AbstractVector{<:AbstractLoad}; resolution = 20)
-    _check_owner_synced(element, "ElementDisplacements")
-    return _element_displacements((element,), (loads_for_elem,), resolution, resolution)
+function ElementDisplacements(element::AbstractElement, model::Model,
+                              loads::AbstractVector{<:AbstractLoad}; resolution = 20)
+    _check_solved(model, "ElementDisplacements")
+    model._reactions_from === :pdelta ||
+        return _element_displacements((element,), (loads,), resolution, resolution)
+    _check_solved_loads(element, model, loads)
+    return _element_displacements((element,), (loads,), resolution, resolution,
+                                  (_element_axial_force(element.forces),))
 end
 
 """
-    _element_displacements(elements, el_loads, resolution, per_elem_res)
+    _element_displacements(elements, el_loads, resolution, per_elem_res, N = nothing)
 
 The displacements of the ordered `elements` of one physical member, `per_elem_res`
 stations each, from their nodes' `displacement` fields and the member loads
-`el_loads[i]` of `elements[i]` ([`_deflections!`](@ref)).
+`el_loads[i]` of `elements[i]` ([`_deflections!`](@ref)); with `N` (each element's axial
+force on a second-order state), the exact field ([`_deflections_exact!`](@ref)).
 """
-function _element_displacements(elements, el_loads, resolution::Integer, per_elem_res::Integer)
+function _element_displacements(elements, el_loads, resolution::Integer, per_elem_res::Integer,
+                                N::Union{Nothing, Tuple} = nothing)
     total_pts = per_elem_res * length(elements)
     xstore        = Vector{Float64}(undef, total_pts)
     ulocal_all    = Matrix{Float64}(undef, 3, total_pts)
@@ -378,7 +394,9 @@ function _element_displacements(elements, el_loads, resolution::Integer, per_ele
 
     for (i, element) in enumerate(elements)
         rng = range(0, element.length, per_elem_res)
-        _deflections!(D, element, _fill_uglobal!(u_e, element), el_loads[i], rng, ws)
+        _fill_uglobal!(u_e, element)
+        N === nothing ? _deflections!(D, element, u_e, el_loads[i], rng, ws) :
+                        _deflections_exact!(D, element, u_e, el_loads[i], rng, ws, N[i])
 
         lx, ly, lz = element.LCS[1], element.LCS[2], element.LCS[3]
         px, py, pz = element.nodeStart.position

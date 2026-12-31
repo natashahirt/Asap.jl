@@ -278,8 +278,9 @@ _RD_MODEL_FREE = (
      (h, c) -> ElementInternalForces(h.el, h.m, Asap.AbstractLoad[])),
     (:ShellInternalForces_u, 1, _rd_slab, h -> Asap._first_order_state!(h.m, "test"), (h, c) -> ShellInternalForces(h.sh, h.m.u)),
     (:bending_moments!, 1, _rd_slab, h -> Asap._first_order_state!(h.m, "test"), (h, c) -> bending_moments!(zeros(3), h.sh, h.m.u)),
+    # (element, loads) replaced by (element, model, loads) (register A-718, as A-707)
     (:ElementDisplacements_loads, 1, _rd_portal, h -> Asap._first_order_state!(h.m, "test"),
-     (h, c) -> ElementDisplacements(h.el, Asap.AbstractLoad[])),
+     (h, c) -> ElementDisplacements(h.el, h.m, Asap.AbstractLoad[])),
     (:element_deflection_profile, 1, _rd_portal, h -> Asap._first_order_state!(h.m, "test"),
      (h, c) -> Asap.element_deflection_profile(h.el, h.m.u, Asap.AbstractLoad[])),
     # the prescribed-membrane K_G reads no solved state: structure levels only
