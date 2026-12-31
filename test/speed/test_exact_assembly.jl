@@ -1,6 +1,6 @@
 # B6.speed-pass: the faster assembly paths equal the operations they replace, bitwise
 # (isequal on every array: +0.0 ≠ -0.0, the stored pattern included).
-using SparseArrays, Random
+using SparseArrays, Random, ForwardDiff   # ForwardDiff: the dual stiffness of _check_primal_K
 
 @testset "B6 speed pass: exact assembly" begin
     @testset "_sparse_scatter == sparse(I, J, V) and its scatter map" begin
@@ -113,5 +113,19 @@ using SparseArrays, Random
         @test (@allocated Asap._first_J0_jump(prob, 0.1λ, λ)) == 0
         Asap._border_state(prob, λ)
         @test (@allocated Asap._border_state(prob, λ)) <= 512      # its two output vectors only
+    end
+
+    @testset "_check_primal_K names the element only when it fails" begin
+        sec = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-4, Iy = 5e-5, J = 2e-5, ρ = 7850.0)
+        n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([3.0, 0.0, 0.0], :free)
+        el = Element(n1, n2, sec; id = :beam7)
+        m = Model([n1, n2], Asap.FrameElement[el], Asap.AbstractLoad[NodeForce(n2, [0.0, 0.0, -1.0e3])])
+        process!(m)
+        Kd = Asap._tangent_number.(el.K, 0.0)          # needs ForwardDiff (the test env has it)
+        @test Asap._check_primal_K(Kd, el.K, "frame element", el) === nothing
+        bad = copy(Kd); bad[1, 1] = Asap._tangent_number(el.K[1, 1] * (1 + 1e-6), 0.0)
+        @test_throws "stored stiffness of frame element (id :beam7), resultant map does not match" Asap._check_primal_K(bad, el.K, "frame element", el, ", resultant map")
+        @test_throws "stored stiffness of frame element (id :beam7) does not match" Asap._check_primal_K(bad, el.K, "frame element", el)
+        @test (@allocated Asap._check_primal_K(Kd, el.K, "frame element", el)) <= 1300   # the one D array
     end
 end
