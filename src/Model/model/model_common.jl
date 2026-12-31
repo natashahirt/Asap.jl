@@ -29,19 +29,9 @@ struct _LinkReduction
     dependent::Vector{Int}
 end
 
-"""
-    _ClusterRecord
-
-One cluster of near-rigid frame members of `model._recovery` (proposal 0107 §3–§4,
-src/Model/cluster_recovery.jl).
-
-- `members`: the flagged frame elements (positions in `model.frame_elements`), `β` theirs.
-- `reactions`: the restrained DOFs whose `Gᵀ` row touches a member's DOF (§4.3).
-- `solved`: the decision e_C > floor_C (§3); `e`, `floor`, `a`: e_C, floor_C and a_C over
-  F_ref (forces) or M_ref (moments); `nU`: the unknowns of the solve (0 when skipped).
-- `Ku`, `r` (solved only): each member's global `K̂_e u_e` (12 × members, N and N·m) and the
-  reaction at each row of `reactions` (N, N·m), from the 256-bit solve, rounded once.
-"""
+"""One cluster of `model._recovery` (0107 §3–§4): its flagged `members` (positions in
+`frame_elements`) and their `β`, its `reactions` rows, the decision (`solved`, `e`, `floor`),
+and from the solve `nU`, `Ku` (each member's K̂_e u_e, 12 × members) and `r` (the reactions)."""
 struct _ClusterRecord
     members::Vector{Int}
     β::Vector{Float64}
@@ -49,22 +39,13 @@ struct _ClusterRecord
     solved::Bool
     e::Float64
     floor::Float64
-    a::Float64
     nU::Int
     Ku::Matrix{Float64}
     r::Vector{Float64}
 end
 
-"""
-    _ClusterRecovery
-
-`model._recovery` (proposal 0107 §5.1): written by `post_process!` for the `u` it
-post-processed when a frame member is flagged (§3), `nothing` otherwise. `routed`: the
-members of the solved clusters (ascending), whose end forces and reaction rows come from
-the 256-bit solve; `clusters`: every cluster, solved or skipped; `edits`: the model's edit
-counts at writing: a reader treats a record whose counts differ from the live ones as no
-record (`_live_recovery`).
-"""
+"""`model._recovery` (0107 §5.1): the `routed` members (ascending), every cluster, and the edit
+counts it was written at (`_live_recovery`)."""
 struct _ClusterRecovery
     routed::Vector{Int}
     clusters::Vector{_ClusterRecord}

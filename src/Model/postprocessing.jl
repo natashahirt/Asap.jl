@@ -151,12 +151,9 @@ Post process a model from its displacements `model.u`.
 - `:nodes`    — reactions + node result fields only
 - `:none`     — skip all post-processing
 
-First the near-rigid members of `model.u` are flagged, and their clusters decided and
-solved (`model._recovery`, proposal 0107 §3–§5.1; `nothing` when none is flagged, and with
-`:none`; when one is, the stiffness is factored once for the decision);
-[`reactions!`](@ref) and [`post_process_elements!`](@ref) then route through it. Throws
-`AsapAnalysisError` (kind `:recovery`) when a cluster that must be re-solved exceeds the
-work backstop of 0107 §3.
+First the near-rigid clusters of `model.u` are decided and solved (`model._recovery`,
+proposal 0107 §3–§5.1), which [`reactions!`](@ref) and [`post_process_elements!`](@ref) then
+route. Throws `AsapAnalysisError(:recovery)` past the work backstop.
 The model's rigid links enter the reactions only (`Gᵀ`, see [`reactions!`](@ref)). A
 second-order state is post-processed by
 `solve_pdelta!` itself (`_post_process_pdelta!`), with the K_G of the state in the

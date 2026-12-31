@@ -33,12 +33,10 @@ using LinearAlgebra: I, Symmetric
 using SparseArrays: sparse, SparseMatrixCSC
 
 """
-    rigid_link_transformation(nodeA, nodeB[, T = Float64]) -> Matrix{T}
+    rigid_link_transformation(nodeA, nodeB) -> Matrix{Float64}
 
 Return the 6×6 rigid-body transformation `T` mapping the master node's DOFs to
 the slave node's DOFs in the global coordinate system: `[u_B; θ_B] = T [u_A; θ_A]`.
-In number type `T` the offsets are the differences of the positions taken in `T` (the
-256-bit link map of the near-rigid recovery, proposal 0107 §4.1).
 
 Derived from the standard 6×6 rigid-offset (Te) matrix used in FE textbooks
 (Bathe §4.4; Cook §6.3) and mirrors `eccentricity_transformation!` in `K.jl`.
@@ -49,12 +47,12 @@ with r_AB = (rx, ry, rz) = position_B − position_A. Expanding θ_A × r_AB:
     u_By = u_Ay + θ_Az·rx − θ_Ax·rz
     u_Bz = u_Az + θ_Ax·ry − θ_Ay·rx
 """
-function rigid_link_transformation(nodeA::Node, nodeB::Node, ::Type{N} = Float64) where {N}
-    rx = N(nodeB.position[1]) - N(nodeA.position[1])
-    ry = N(nodeB.position[2]) - N(nodeA.position[2])
-    rz = N(nodeB.position[3]) - N(nodeA.position[3])
+function rigid_link_transformation(nodeA::Node, nodeB::Node)
+    rx = nodeB.position[1] - nodeA.position[1]
+    ry = nodeB.position[2] - nodeA.position[2]
+    rz = nodeB.position[3] - nodeA.position[3]
 
-    T = Matrix{N}(I, 6, 6)
+    T = Matrix{Float64}(I, 6, 6)
     # Translation ← master rotation coupling (θ_A × r_AB); rotation rows are identity.
     T[1, 5] = rz;   T[1, 6] = -ry
     T[2, 4] = -rz;  T[2, 6] = rx

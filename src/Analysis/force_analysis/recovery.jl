@@ -184,26 +184,27 @@ end
 """Sample `element` at `resolution` evenly spaced stations ([`_internal_forces!`](@ref));
 with `N`, its second-order form."""
 function _element_internal_forces(element::Element, u_e::AbstractVector{Float64},
-                                  loads, resolution::Integer, N::Union{Nothing, Float64} = nothing)
+                                  loads, resolution::Integer, N::Union{Nothing, Float64} = nothing;
+                                  Ku::Union{Nothing, Vector{Float64}} = nothing)
     xs = range(0, element.length, resolution)
     o = _forces_out(resolution); ws = _frame_scratch()
-    N === nothing ? _internal_forces!(o, element, u_e, loads, xs, ws) :
-                    _internal_forces!(o, element, u_e, loads, xs, ws, N, _deflections_out(resolution))
+    if Ku !== nothing                                 # a routed member (0107 §5.1)
+        _internal_forces_Ku!(o, element, Ku, loads, xs, ws)
+    elseif N === nothing
+        _internal_forces!(o, element, u_e, loads, xs, ws)
+    else
+        _internal_forces!(o, element, u_e, loads, xs, ws, N, _deflections_out(resolution))
+    end
     return ElementInternalForces(element, resolution, collect(xs), o.P, o.Mz, o.Vy, o.My, o.Vz, o.T)
 end
 
-"""The sampled forces of a member of a solved near-rigid cluster in `model._recovery` (proposal
-0107 §5.1), or `nothing` for any other element: the kernel on `K·u_e = Rᵀ·forces − Q`, the end
-forces its cluster's 256-bit solve wrote, in place of `K·u_e` from the displacements."""
-function _flagged_internal_forces(element::AbstractElement, model::Model, loads, resolution::Integer)
+"""`Rᵀ·forces − Q` of a member of a solved near-rigid cluster (0107 §5.1: its K̂_e u_e), else
+`nothing`."""
+function _routed_Ku(element::AbstractElement, model::Model)
     rec = _live_recovery(model)
     (rec !== nothing && element isa Element && _is_model_frame_element(model, element) &&
      insorted(element.elementID, rec.routed)) || return nothing
-    xs = range(0, element.length, resolution)
-    o = _forces_out(resolution); ws = _frame_scratch()
-    Ku = transpose(element.R) * element.forces .- element.Q
-    _internal_forces_Ku!(o, element, Ku, loads, xs, ws)
-    return ElementInternalForces(element, resolution, collect(xs), o.P, o.Mz, o.Vy, o.My, o.Vz, o.T)
+    return transpose(element.R) * element.forces .- element.Q
 end
 
 """
@@ -220,8 +221,8 @@ forces of its cluster's 256-bit solve.
 function ElementInternalForces(element::AbstractElement, model::Model; resolution = 20)
     _check_solved(model, "ElementInternalForces")
     loads = get_elemental_loads(model)[element.elementID]
-    fl = _flagged_internal_forces(element, model, loads, resolution)
-    fl === nothing || return fl
+    Ku = _routed_Ku(element, model)
+    Ku === nothing || return _element_internal_forces(element, model.u[element.globalID], loads, resolution; Ku)
     N = model._reactions_from === :pdelta ? _element_axial_force(element.forces) : nothing
     return _element_internal_forces(element, model.u[element.globalID], loads, resolution, N)
 end
@@ -240,9 +241,9 @@ solved loads: second-order results do not superpose, and the axial force that bu
 function ElementInternalForces(element::AbstractElement, model::Model,
                                loads::AbstractVector{<:AbstractLoad}; resolution = 20)
     _check_solved(model, "ElementInternalForces")
-    fl = _flagged_internal_forces(element, model, loads, resolution)
-    fl === nothing || return fl
     u_e = _fill_uglobal!(Vector{Float64}(undef, 12), element)
+    Ku = _routed_Ku(element, model)
+    Ku === nothing || return _element_internal_forces(element, u_e, loads, resolution; Ku)
     model._reactions_from === :pdelta || return _element_internal_forces(element, u_e, loads, resolution)
     _check_solved_loads(element, model, loads)
     return _element_internal_forces(element, u_e, loads, resolution, _element_axial_force(element.forces))

@@ -1,9 +1,9 @@
 # Proposal 0107 piece 2 (statics): near-rigid members, register A-1083. Plain SI (m, N,
-# N·m, Pa); no unit stripping. Tests T1 (statics), T3, T5, T7, T-bound, T-ordinary,
-# T-skip, T-pdelta of 0107 §7.
+# N·m, Pa); no unit stripping. Tests T1 (statics), T3, T5, T7, T-ring, T-bound, T-ordinary,
+# T-skip, T-large (b), T-pdelta of 0107 §7.
 #
 # Reference: a dense 512-bit solve of the same model in Asap's reduced coordinates (frames,
-# springs; G rebuilt from the positions), sharing only the element kernel, which defines the
+# shells, springs; G rebuilt from the positions), sharing only the element kernels, which defines the
 # model. Pass rules (0107 §7):
 #   (i)  flagged outputs within 2·e_u of the reference (e_u: Asap's own relative u error),
 #        and within 3e-8;
@@ -46,6 +46,7 @@ function _sr_ref(m)
     setprecision(BigFloat, 512) do
         n = m.nDOFs; K = zeros(BigFloat, n, n)
         for el in m.frame_elements; g = el.globalID; K[g, g] .+= _sr_Kbig(el); end
+        for el in m.shell_elements; g = el.globalID; K[g, g] .+= Asap._shell_K_big(el, BigFloat); end
         for s in m.springs, j in 1:6; K[s.globalID[j], s.globalID[j]] += big(s.stiffness[j]); end
         G = _sr_Gbig(m); F = big.(m._P) .- big.(m._Pf)
         ret = m._T === nothing ? m._freeDOFs : setdiff(m._freeDOFs, m._T.dependent)
@@ -85,7 +86,7 @@ const _SR_P5 = (P = zeros(15); P[7] = 1e4; P[8] = -5e4; P[11] = -5e4; P)
 const _SR_P6 = (P = zeros(18); P[10] = 1e4; P[11] = -5e4; P[14] = -5e4; P)
 # P: a stub of length ls on a pin under a pinned portal; Q: a stiff triangle (loop) on the pin;
 # R: P's stub at 37°; PL / PL2: the stub on a link slave (one end / both ends tied) of a
-# pinned master at a non-round offset (M6 needs an offset that Float64 does not hold exactly).
+# pinned master.
 _sr_P(ls; fixed = [1, 2, 13, 14], kw...) = _sr_model([(0.0, 0.0), (0.0, ls), (0.0, 3.0), (6.0, 3.0), (6.0, 0.0)],
                              [(1, 2), (2, 3), (3, 4), (4, 5)], fixed, _SR_P5; kw...)
 _sr_Q(ls) = _sr_model([(0.0, 0.0), (ls, 0.0), (ls / 2, ls), (ls / 2, 3.0), (6.0, 3.0), (6.0, 0.0)],
@@ -99,6 +100,50 @@ _sr_PL(ls; ties = [(1, 2)], free6 = [2]) =
 
 _SR_REL() = _sr_P(2e-6; fixed = [1, 2, 3, 13, 14], kw = [(; release = :freefixed), (;), (;), (;)])
 _SR_FF() = _sr_R(1e-4; fixed = [1, 2, 3, 13, 14], kw = [(; release = :freefree), (;), (;), (;)])
+# A 4×4 shell plate (edges held out of plane, three nodal loads) on a stub of length ls from
+# its centre node down to a pin: the stub's only neighbours are shells (critic P2-1).
+function _sr_plate(ls)
+    sh = ShellSection(; t = 0.15, E = 3e10, ν = 0.2, ρ = 0.0)
+    g = [Node([x, y, 0.0], :free) for x in 0.0:1.0:4.0, y in 0.0:1.0:4.0]
+    shells = ShellTri3[]
+    for i in 1:4, j in 1:4
+        a, b, c, d = g[i, j], g[i + 1, j], g[i + 1, j + 1], g[i, j + 1]
+        push!(shells, ShellTri3((a, b, c), sh), ShellTri3((a, c, d), sh))
+    end
+    for i in 1:5, j in 1:5
+        (i in (1, 5) || j in (1, 5)) && (g[i, j].dof = [true, true, false, true, true, true])
+    end
+    g[1, 1].dof = [false, false, false, true, true, true]
+    g[5, 1].dof = [true, false, false, true, true, true]
+    pin = Node([2.0, 2.0, -ls], [false, false, false, true, true, true])
+    loads = Asap.AbstractLoad[NodeForce(g[2, 3], [3e3, 1e3, -2e4]), NodeForce(g[4, 2], [0.0, -2e3, -1e4]),
+                              NodeForce(g[3, 4], [1e3, 0.0, -1e4])]
+    m = Model(vcat(vec(g), [pin]), Element[Element(pin, g[3, 3], _SR_SEC)], shells, loads)
+    Asap._first_order_state!(m, "test")
+    return m
+end
+
+# P with its stub replaced by an n × n grid of members spanning a square of side `side` at the
+# pin (corner (0, 0) pinned, the column on corner (0, side)): every grid member is near-rigid
+# and moves with the portal, so all flag as one cluster whose ring is the column (T-large (b)).
+const _SR_GRID_N = 70
+
+function _sr_grid(n; side = 1e-3)
+    h = side / n
+    idx(i, j) = i * (n + 1) + j + 1
+    X = [(i * h, j * h) for i in 0:n for j in 0:n]
+    conn = Tuple{Int, Int}[]
+    for i in 0:n, j in 0:n
+        i < n && push!(conn, (idx(i, j), idx(i + 1, j)))
+        j < n && push!(conn, (idx(i, j), idx(i, j + 1)))
+    end
+    N = length(X)
+    append!(X, [(0.0, 3.0), (6.0, 3.0), (6.0, 0.0)])
+    append!(conn, [(idx(0, n), N + 1), (N + 1, N + 2), (N + 2, N + 3)])
+    P = zeros(3 * (N + 3)); P[3N + 1] = 1e4; P[3N + 2] = -5e4; P[3N + 5] = -5e4
+    return _sr_model(X, conn, [1, 2, 3N + 7, 3N + 8], P)
+end
+
 _SR_TIMO1() = _sr_model([(0.0, 0.0), (0.0, 3.0), (1e-5, 3.0), (6.0, 3.0), (6.0, 0.0)],
                         [(2, 3), (1, 2), (3, 4), (4, 5)], [1, 2, 13, 14],
                         (P = zeros(15); P[4] = 1e4; P[5] = -5e4; P[11] = -5e4; P);
@@ -200,7 +245,7 @@ end
             e = _sr_check(m)
             @info "0107 T1 seed +$i" e
         end
-        for ls in (5e-7, 1e-5)
+        for ls in (1e-8, 5e-7, 1e-5)          # 1e-8: β = 40 > 1 (Asap's stub force 2.8× the loads)
             e_ = _sr_check(_sr_P(ls))
             @info "0107 T1 P $ls" e_
         end
@@ -296,7 +341,35 @@ end
         @info "0107 T7 offset" e_
     end
 
+    @testset "T-ring: a stub held only by shells is solved (critic P2-1)" begin
+        # The ring is the shells at the stub top. With a frames-only ring it was empty, the
+        # floor fell back to the stub's own γ (0.35) and the stub was skipped: end-force error
+        # 0.68 of the largest end force, pin reaction 0.33 (critic, 6feea66).
+        for ls in (1e-8, 5e-7)
+            m = _sr_plate(ls)
+            cl = Asap._recovery_clusters(m)
+            @test length(cl) == 1 && cl[1].status === :solved && 0 < cl[1].floor < cl[1].e
+            e_ = _sr_check(m)
+            @info "0107 T-ring plate $ls" e_
+        end
+    end
+
+    @testset "T-large (b): the backstop throws before any 256-bit work" begin
+        e_ = _sr_check(_sr_grid(4))           # the same fixture, small: flagged, solved, right
+        @info "0107 T-large grid 4" e_
+        err = nothing
+        a = @allocated (err = try; _sr_grid(_SR_GRID_N); nothing; catch e; e; end)
+        @test err isa AsapAnalysisError && err.kind === :recovery && err.data.reason === :work
+        @test err.data.work > Asap._RECOVERY_WORK
+        @test length(err.data.members) == 2_SR_GRID_N * (_SR_GRID_N + 1)
+        # The Float64 analysis and the symbolic analysis only: a 256-bit factor of this block
+        # allocates far more (each BigFloat operation allocates).
+        @test a < 2e9
+    end
+
     @testset "T-bound: e_e = max(|estimate| + b) over-estimates the true loss (c = $(Asap._RECOVERY_C))" begin
+        # c = 24 is tested here, not proved (0107 deviation 1): the entrywise count it came
+        # from fails under rotation, so this checks the property the decision relies on.
         # The decision relies on e_e ≥ the true recovery loss of every flagged member (0107 §3:
         # "it can only over-estimate e"), the true loss from the 256-bit K̂. Row by row the
         # bound b = c·ε·|K_e||u_d| does not hold on rows whose K_e entries are rounding noise
@@ -358,12 +431,17 @@ end
         @test all(k -> m.frame_elements[k].forces == f0[k], eachindex(f0))
         @test m.reactions[m._fixedDOFs] == R0
         @test solve_pdelta!(m) isa Any                 # M26: all skipped, so P-Δ runs
-        # A whole-model flood (round-2 model 291: every member flagged, no ring): skipped, its
-        # floor u's own error in the cluster, and recorded.
+        # A whole-model flood (round-2 model 291: every member flagged, ring = its two x
+        # springs): skipped, its floor (k·δ, 5.0e-8) above its loss (1.8e-8), and Asap's own
+        # flagged outputs within rule (i) of u's error (4.7e-7).
         m = _sr_seed(291)
         cl = Asap._recovery_clusters(m)
-        @test length(cl) == 1 && cl[1].status === :skipped && cl[1].floor > 0
+        @test length(cl) == 1 && cl[1].status === :skipped && 0 < cl[1].e <= cl[1].floor
         @test sort(cl[1].members) == collect(eachindex(m.frame_elements))
+        ref = _sr_ref(m); R0, f0 = _sr_plain(m)
+        eu = _sr_rel(m.u, ref.u)
+        @test _sr_rel(R0, ref.R) <= 2eu
+        @test maximum(norm(f0[e] - ref.f[e]) for e in eachindex(f0)) / maximum(norm, ref.f) <= 2eu
         # A bare post_process! factors once and solves (P).
         m = _sr_P(5e-7)
         r = copy(m.reactions); m._recovery = nothing
