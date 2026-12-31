@@ -95,8 +95,10 @@ end
         @test norm(g[free] - m._P[free]) <= 1e-10 * scale
         # Supports: Σ member end forces = load + reaction (the force the support applies).
         @test norm(g[fixed] - m._P[fixed] - m.reactions[fixed]) <= 1e-10 * scale
-        # The first-order end forces miss by the P-Δ shears (the pre-A-469 forces).
-        Asap.post_process_elements!(m)
+        # The first-order end forces miss by the P-Δ shears (the pre-A-469 forces): the kernel
+        # `_post_process_elements!` (post_process_elements! on this state now writes the P-Δ
+        # forces, critic S1 of A-778).
+        Asap._post_process_elements!(m)
         g1 = _a469_gather(m)
         @test norm(g1[free] - m._P[free]) >= 1e-3 * scale
         @test Asap._assemble_geometric_stiffness(m, true) == Kg     # the same K_G it adds from
@@ -196,6 +198,11 @@ end
                 err = try recovery_map(m, f, [RecoveryRow(q, plain[1], 0, 0.5)], basis); nothing catch e; e end
                 @test err isa ArgumentError && occursin("Q5", err.msg)
             end
+            # :deflection rows too: no member N, so no exact P-Δ in-span field (critic S2).
+            for k in (2, 5)
+                err = try recovery_map(m, f, [RecoveryRow(:deflection, plain[1], k, 0.5)], basis); nothing catch e; e end
+                @test err isa ArgumentError && occursin("Q5", err.msg) && occursin("row 1 (:deflection)", err.msg)
+            end
             @test recovery_map(m, f, [RecoveryRow(:u, 3, 1, 0.0)], basis) isa Asap.RecoveryMap
         end
     end
@@ -233,6 +240,89 @@ end
                                     range(0, e2.length, 7), Asap._frame_scratch())
         @test H.Mz == o2.Mz && H.My == o2.My && H.Vy == o2.Vy
         @test H.Mz != ElementInternalForces(e2, m2; resolution = 7).Mz   # the line load is left out
+    end
+
+    @testset "3d. member displacements and deflection profiles on a P-Δ state are the exact field (A-718)" begin
+        # A pinned-pinned column of length L under axial compression P and a uniform lateral
+        # load w, one element. Bernoulli–Euler, k² = P/EI: EI·v″ = −(w·x(L − x)/2 + P·v),
+        # v(0) = v(L) = 0, so (Timoshenko & Gere, Theory of Elastic Stability, ch. 1,
+        # beam-column under a uniform load; the derivation above)
+        #     v(L/2) = w(sec(kL/2) − 1)/(P k²) − wL²/(8P).
+        L, E, I, w = 6.0, 200e9, 1e-5, 1.0e3                              # m, Pa, m⁴, N/m
+        sec = Section(; A = 1.0, E, G = 77e9, Iz = I, Iy = I, J = 1e-5, ρ = 7850.0)
+        P = 0.5 * π^2 * E * I / L^2                                       # N: half the Euler load
+        k = sqrt(P / (E * I))
+        vmid = w * (1 / cos(k * L / 2) - 1) / (P * k^2) - w * L^2 / (8P)
+        n = [Node([0.0, 0, 0], [false, false, false, true, true, false]),
+             Node([0.0, 0, L], [false, false, true, true, true, true])]
+        el = Element(n[1], n[2], sec)
+        ll = LineLoad(el, [w, 0.0, 0.0])
+        m = Model(n, Element[el], Asap.AbstractLoad[ll, NodeForce(n[2], [0.0, 0.0, -P])])
+        solve_pdelta!(m; max_iter = 100, tol = 1e-13)
+        D = Asap.ElementDisplacements(el, m; resolution = 3)
+        mid(D) = max(abs(D.ulocal[2, 2]), abs(D.ulocal[3, 2]))
+        @test mid(D) ≈ vmid rtol = 1e-8
+        # The first-order in-span shape on the same (exact) end rotations misses part of the
+        # P-δ amplification: 0.89 of v(L/2) here, the value ElementDisplacements gave before A-718.
+        o = Asap._deflections!(Asap._deflections_out(3), el, m.u[el.globalID], [ll],
+                               range(0, L, 3), Asap._frame_scratch())
+        @test max(abs(o.Dy[2]), abs(o.Dz[2])) < 0.95 * vmid
+        # (element, model, loads): the solved loads give the same field; ElementForceAndDisplacement too.
+        @test Asap.ElementDisplacements(el, m, Asap.AbstractLoad[ll]; resolution = 3).ulocal == D.ulocal
+        @test Asap.ElementForceAndDisplacement(el, m, Asap.AbstractLoad[ll]; resolution = 3).displacements.ulocal == D.ulocal
+        err = try Asap.ElementDisplacements(el, m, Asap.AbstractLoad[]); nothing catch e; e end
+        @test err isa ArgumentError && occursin("do not superpose", err.msg)
+        # The deflection profiles too (a vertical member: the transverse magnitude), and only
+        # for the state's u and solved loads.
+        p = Asap.element_deflection_profiles(m, m.u, m.loads; resolution = 3)[1]
+        @test p[2] ≈ vmid rtol = 1e-8
+        @test Asap.element_deflection_profile(el, m, copy(m.u), Asap.AbstractLoad[ll]; resolution = 3) == p
+        @test Asap.element_max_deflections(m, m.u, m.loads; resolution = 3)[el.elementID] == maximum(abs, p)
+        err = try Asap.element_deflection_profiles(m, 0.5 .* m.u, m.loads); nothing catch e; e end
+        @test err isa ArgumentError && occursin("A-718", err.msg)
+        @test_throws ArgumentError Asap.element_deflection_profile(el, m, m.u, Asap.AbstractLoad[])
+        # A linear state: any subset, the first-order kernel, bitwise.
+        Asap._first_order_state!(m, "test")
+        for loads in (Asap.AbstractLoad[], Asap.AbstractLoad[ll])
+            o1 = Asap._deflections!(Asap._deflections_out(3), el, m.u[el.globalID], loads,
+                                    range(0, L, 3), Asap._frame_scratch())
+            D1 = Asap.ElementDisplacements(el, m, loads; resolution = 3)
+            @test D1.ulocal == permutedims(hcat(o1.Dx, o1.Dy, o1.Dz))
+        end
+        @test Asap.ElementDisplacements(el, m; resolution = 3).ulocal ==
+              Asap.ElementDisplacements(el, m, Asap.AbstractLoad[ll]; resolution = 3).ulocal
+        o2 = Asap._deflections!(Asap._deflections_out(3), el, 0.5 .* m.u[el.globalID], Asap.AbstractLoad[],
+                                range(0, L, 3), Asap._frame_scratch())
+        @test Asap.element_deflection_profiles(m, 0.5 .* m.u, Asap.AbstractLoad[]; resolution = 3)[1] ==
+              hypot.(o2.Dy, o2.Dz)
+    end
+
+    @testset "3e. post-processing a P-Δ u writes the P-Δ results (A-778, critic S1)" begin
+        # post_process! (every target), reactions! and post_process_elements! on a
+        # solve_pdelta! state post-process it again with its own K_G (_post_process_pdelta!),
+        # not first-order: the results solve_pdelta! wrote, bitwise. Before: post_process!
+        # threw (A-778), and reactions! / post_process_elements! wrote first-order results
+        # under the :pdelta mark (critic S1, 31 Dec 2026).
+        m, els = _a469_frame()
+        solve_pdelta!(m; tol = 1e-13, max_iter = 100)
+        f0 = [copy(el.forces) for el in els]; r0 = copy(m.reactions)
+        same() = m._reactions_from === :pdelta && m.reactions == r0 &&
+                 all(els[i].forces == f0[i] for i in eachindex(els))
+        for t in (:all, :nodes, :elements, :none)
+            Asap.post_process!(m; targets = t)
+            @test same()
+        end
+        Asap.reactions!(m)
+        @test same()
+        Asap.post_process_elements!(m)
+        @test same()
+        @test_throws ArgumentError assemble_geometric_stiffness(m; state = :first_order)
+        # A linear state is post-processed as before (first-order, :linear).
+        Asap._first_order_state!(m, "test")
+        f1 = [copy(el.forces) for el in els]; r1 = copy(m.reactions)
+        Asap.reactions!(m); Asap.post_process_elements!(m); Asap.post_process!(m)
+        @test m._reactions_from === :linear && m.reactions == r1 && all(els[i].forces == f1[i] for i in eachindex(els))
+        @test r1 != r0
     end
 
     @testset "3c. one-pass K_G assembly = the entry-by-entry insertion (A-708)" begin

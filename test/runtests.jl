@@ -90,6 +90,7 @@ empty!(REFERENCE_ROWS)   # 0023 D164b: the published-reference rows of this run
         include("loads/test_linear_fem.jl")
         include("loads/test_timoshenko_fef.jl")
         include("loads/test_area_load.jl")
+        include("loads/test_foreign_loads.jl")          # A-32: loads on another model's objects
         include("loads/test_strip_split.jl")
         include("loads/test_strip_split_tangent.jl")
         include("loads/test_strip_split_claims.jl")      # area E: hand L with a hole, P6 invariance

@@ -35,6 +35,12 @@ _report_opt(f, tt) = JET.report_opt(f, tt; target_modules = (Asap,),
 # Reasons name the root cause and where it is; fix in src, then lower the count.
 # -----------------------------------------------------------------------------
 const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
+    # A-778 critic S1 (31 Dec 2026): on a solve_pdelta! state (`_u_generation < 0`) reactions!
+    # re-runs `_post_process_pdelta!`, whose two existing dispatches (`_frame_Kg_state!` over
+    # the element vector in `_assemble_geometric_stiffness`, `hasproperty` over the abstract
+    # load vector in `get_elemental_loads`) JET reports three times each. The linear path is
+    # one integer test and reaches none of them.
+    "reactions!(Model)"              => (6, 0, "A-778 critic S1: the P-Δ branch reaches `_post_process_pdelta!` (2 dispatches, reported 3 times each); the linear path reaches none."),
     # A-7 step 3 made `Element.length` Float64: the 2 findings per global_K!(Element) are gone.
     # A-7 step 6: `R!(ShellTri3)` rebuilds E_G with `reduce(hcat, elem.LCS)` (shell.jl:741), which
     # infers; the splat findings of R!(ShellTri3) and process!(ShellTri3) are gone.
@@ -64,7 +70,7 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
     # 0067 D14: the writer `solve!(Model)` is deleted; its target is the first-order state
     # `_first_order_state!(Model, String)` that solve_buckling! and solve_pdelta! start from
     # (the same operations; the history below is solve!'s).
-    "_first_order_state!(Model)"     => (16, 0, "0060 critic: 18→16, `_mark_taken!` folded into `_mark!`. Abstract model fields reached from process!: the ownership loop over the abstract element and load vectors (`_own_all!`, 3; proposal 0060 §2.5, allocation-free), the " *
+    "_first_order_state!(Model)"     => (23, 0, "A-778 critic S1 (31 Dec 2026): 17→23, the 6 of reactions!(Model) below through post_process! (a branch the first-order state never takes). A-32 (31 Dec 2026): 16→17, `populate_loads!` checks each load is the model's (`_check_model_load`, one dispatch per load over the abstract load vector, as `populate_load!`; allocation-free). 0060 critic: 18→16, `_mark_taken!` folded into `_mark!`. Abstract model fields reached from process!: the ownership loop over the abstract element and load vectors (`_own_all!`, 3; proposal 0060 §2.5, allocation-free), the " *
         "function barrier of the A-44 single-node-attachment check " *
         "(`_check_shell_attachment`, src/Model/analysis/processing_pipeline.jl; typed inside, own target), " *
         "abstract load vector (src/Model/preprocessing/load_assembly.jl; A-7 step 3 removed 2), " *

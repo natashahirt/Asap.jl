@@ -339,33 +339,49 @@ end
 """
     ElementDisplacements(element::Element, model; resolution = 20)
 
-Get the local/global displacements of an element
+Local and global displacements of a frame element from a solved model (`model.u` and the
+model's member loads on the element). On a second-order state (`solve_pdelta!`,
+`model._reactions_from === :pdelta`) the in-span field is the exact one at the element's
+axial force ([`_deflections_exact!`](@ref), 0062 §2.7), as the station moments of
+`ElementInternalForces` (register A-718).
 """
 function ElementDisplacements(element::AbstractElement, model::Model; resolution = 20)
     _check_solved(model, "ElementDisplacements")
-    element_loads = get_elemental_loads(model)
-    return ElementDisplacements(element, element_loads[element.elementID]; resolution=resolution)
+    loads = get_elemental_loads(model)[element.elementID]
+    N = model._reactions_from === :pdelta ? (_element_axial_force(element.forces),) : nothing
+    return _element_displacements((element,), (loads,), resolution, resolution, N)
 end
 
 """
-    ElementDisplacements(element, loads; resolution=20)
+    ElementDisplacements(element, model, loads; resolution = 20)
 
-Local and global displacements of `element` from its nodes' `displacement` fields and
-the member loads `loads` ([`_deflections!`](@ref)).
+Local and global displacements of a frame element of `model` from its nodes'
+`displacement` fields and the member loads `loads` ([`_deflections!`](@ref)). On a linear
+state `loads` may be any subset of the element's loads. On a second-order state
+(`solve_pdelta!`) the field is the exact one, as `ElementDisplacements(element, model)`,
+and `loads` must be the element's solved loads; any other subset is refused, as for
+`ElementInternalForces` (register A-707, A-718).
 """
-function ElementDisplacements(element::AbstractElement, loads_for_elem::AbstractVector{<:AbstractLoad}; resolution = 20)
-    _check_owner_synced(element, "ElementDisplacements")
-    return _element_displacements((element,), (loads_for_elem,), resolution, resolution)
+function ElementDisplacements(element::AbstractElement, model::Model,
+                              loads::AbstractVector{<:AbstractLoad}; resolution = 20)
+    _check_solved(model, "ElementDisplacements")
+    model._reactions_from === :pdelta ||
+        return _element_displacements((element,), (loads,), resolution, resolution)
+    _check_solved_loads(element, model, loads)
+    return _element_displacements((element,), (loads,), resolution, resolution,
+                                  (_element_axial_force(element.forces),))
 end
 
 """
-    _element_displacements(elements, el_loads, resolution, per_elem_res)
+    _element_displacements(elements, el_loads, resolution, per_elem_res, N = nothing)
 
 The displacements of the ordered `elements` of one physical member, `per_elem_res`
 stations each, from their nodes' `displacement` fields and the member loads
-`el_loads[i]` of `elements[i]` ([`_deflections!`](@ref)).
+`el_loads[i]` of `elements[i]` ([`_deflections!`](@ref)); with `N` (each element's axial
+force on a second-order state), the exact field ([`_deflections_exact!`](@ref)).
 """
-function _element_displacements(elements, el_loads, resolution::Integer, per_elem_res::Integer)
+function _element_displacements(elements, el_loads, resolution::Integer, per_elem_res::Integer,
+                                N::Union{Nothing, Tuple} = nothing)
     total_pts = per_elem_res * length(elements)
     xstore        = Vector{Float64}(undef, total_pts)
     ulocal_all    = Matrix{Float64}(undef, 3, total_pts)
@@ -378,7 +394,9 @@ function _element_displacements(elements, el_loads, resolution::Integer, per_ele
 
     for (i, element) in enumerate(elements)
         rng = range(0, element.length, per_elem_res)
-        _deflections!(D, element, _fill_uglobal!(u_e, element), el_loads[i], rng, ws)
+        _fill_uglobal!(u_e, element)
+        N === nothing ? _deflections!(D, element, u_e, el_loads[i], rng, ws) :
+                        _deflections_exact!(D, element, u_e, el_loads[i], rng, ws, N[i])
 
         lx, ly, lz = element.LCS[1], element.LCS[2], element.LCS[3]
         px, py, pz = element.nodeStart.position
@@ -463,11 +481,15 @@ function deflection_axis_local(element::AbstractElement)
 end
 
 """
-    element_deflection_profile(element, u, loads; resolution=20) -> Vector{Float64}
+    element_deflection_profile(element, model, u, loads; resolution=20) -> Vector{Float64}
 
-Transverse deflection (m) of `element` at `resolution` evenly spaced stations
-from the start node to the end node, for the global displacement vector `u` and
-the member loads `loads` that produced it.
+Transverse deflection (m) of `element`, a frame element of `model`, at `resolution`
+evenly spaced stations from the start node to the end node, for the global
+displacement vector `u` and the member loads `loads` that produced it. On a linear
+state `u` is the caller's (any case). On a second-order state (`solve_pdelta!`) the
+in-span field is the exact one at the element's axial force ([`_deflections_exact!`](@ref),
+0062 §2.7), and only that state is accepted: `u` must be `model.u` and `loads` the
+element's solved loads (register A-718, as A-707; [`_deflection_state_N`](@ref)).
 
 Each station is the sum of
 1. the Hermite cubic through the element's end translations and slopes, read
@@ -489,15 +511,57 @@ absolute displacement, so it includes movement of the member's end nodes. A
 vertical element has no vertical plane; it returns the transverse magnitude
 `√(Dy² + Dz²)` instead.
 """
-function element_deflection_profile(element::AbstractElement,
+function element_deflection_profile(element::AbstractElement, model::Model,
                                     u::AbstractVector{<:Real},
                                     loads::AbstractVector{<:AbstractLoad};
                                     resolution::Int = 20)
+    who = "element_deflection_profile"
+    _check_deflection_u(model, u, who)
+    _is_model_frame_element(model, element) || throw(ArgumentError(
+        "$who: element (id :$(element.id)) is not a frame element of this model."))
+    N = _deflection_state_N(element, model, loads, _is_state_u(model, u), who)
+    return _element_deflection_profile(element, u, loads, resolution, N)
+end
+
+"""Refuse an edit pending on `model` and a `u` of the wrong length (0060 §2.7a, amended)."""
+function _check_deflection_u(model::Model, u::AbstractVector, who::String)
+    _check_synced(model._log, _LOADS, who)   # u is the caller's (0060 §2.7a, amended 18 Dec 2026)
+    length(u) == model.nDOFs || throw(DimensionMismatch(
+        "$who: u has length $(length(u)), the model has $(model.nDOFs) DOFs"))
+    return nothing
+end
+
+"""Whether `u` is the model's solved `u` (the same object, or equal)."""
+_is_state_u(model::Model, u::AbstractVector) = u === model.u || u == model.u
+
+"""
+    _deflection_state_N(element, model, loads, is_state_u, who) -> Union{Nothing, Float64}
+
+`nothing` on a linear state (the first-order field, any `u` and loads). On a
+`solve_pdelta!` state the element's axial force (the exact field), after refusing any
+`u` but the state's (`is_state_u`) and any loads but the element's solved ones
+(`_check_solved_loads`): the field at N belongs to that state alone (register A-718).
+"""
+function _deflection_state_N(element::AbstractElement, model::Model,
+                             loads::AbstractVector{<:AbstractLoad}, is_state_u::Bool, who::String)
+    model._reactions_from === :pdelta || return nothing
+    _check_solved(model, who)
+    is_state_u || throw(ArgumentError("$who: the model holds a solve_pdelta! state, whose " *
+        "member deflections exist for its own u (model.u) only; this u is another, and " *
+        "second-order results do not superpose (register A-718)."))
+    _check_solved_loads(element, model, loads)
+    return _element_axial_force(element.forces)
+end
+
+"""The profile of [`element_deflection_profile`](@ref) after its checks; `N`: the exact
+field at that axial force, or `nothing` for the first-order one."""
+function _element_deflection_profile(element::AbstractElement, u::AbstractVector{<:Real},
+                                     loads::AbstractVector{<:AbstractLoad}, resolution::Int,
+                                     N::Union{Nothing, Float64})
     resolution >= 2 || throw(ArgumentError(
         "element_deflection_profile: resolution must be at least 2 (got $resolution)"))
     element.length > 0 || throw(ArgumentError(
         "element_deflection_profile: element $(element.elementID) has zero length"))
-    _check_owner_synced(element, "element_deflection_profile")
     for load in loads
         load.element === element || throw(ArgumentError(
             "element_deflection_profile: a load on element $(load.element.elementID) " *
@@ -508,8 +572,10 @@ function element_deflection_profile(element::AbstractElement,
     @inbounds for i in 1:12
         u_e[i] = u[gid[i]]
     end
-    D = _deflections!(_deflections_out(resolution), element, u_e, loads,
-                      range(0.0, element.length, resolution), _frame_scratch())
+    xs = range(0.0, element.length, resolution)
+    D = N === nothing ?
+        _deflections!(_deflections_out(resolution), element, u_e, loads, xs, _frame_scratch()) :
+        _deflections_exact!(_deflections_out(resolution), element, u_e, loads, xs, _frame_scratch(), N)
     Dy, Dz = D.Dy, D.Dz
 
     axis = deflection_axis_local(element)
@@ -568,18 +634,20 @@ Profiles of separate cases on the same stiffness add station by station.
 
 `u` is the caller's: a `u` from `solve(f, F)` and `full_displacements` is accepted. Any edit of the model not followed by `update!`/`process!` is refused, and
 `u` must have `model.nDOFs` entries (proposal 0060 §2.7a, amended: user, 18 Dec 2026).
+On a `solve_pdelta!` state the profiles are the exact field, and only `u = model.u` with
+the solved loads is accepted (register A-718).
 """
 function element_deflection_profiles(model::Model,
                                      u::AbstractVector{<:Real},
                                      loads::AbstractVector{<:AbstractLoad};
                                      resolution::Int = 20)
-    _check_synced(model._log, _LOADS, "element_deflection_profiles")   # u is the caller's (0060 §2.7a, amended 18 Dec 2026)
-    length(u) == model.nDOFs || throw(DimensionMismatch(
-        "element_deflection_profiles: u has length $(length(u)), the model has " *
-        "$(model.nDOFs) DOFs"))
+    who = "element_deflection_profiles"
+    _check_deflection_u(model, u, who)
     elements = model.frame_elements
     by_el = frame_loads_by_element(model, loads)
-    return [element_deflection_profile(el, u, by_el[i]; resolution = resolution)
+    is_state_u = model._reactions_from === :pdelta && _is_state_u(model, u)   # once, not per element
+    return [_element_deflection_profile(el, u, by_el[i], resolution,
+                                        _deflection_state_N(el, model, by_el[i], is_state_u, who))
             for (i, el) in enumerate(elements)]
 end
 

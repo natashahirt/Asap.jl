@@ -47,7 +47,8 @@ Perform P-delta analysis with iterative geometric stiffness update.
 
 # Returns
 - `PDeltaResult`: iterations and amplification (largest lateral translation, second order
-  / first order; see `PDeltaResult`). Returned only on convergence.
+  / first order; see `PDeltaResult`). Returned only on convergence. A model with no free
+  DOFs throws `ArgumentError` (as `modal_analysis` and `solve_buckling!`; register A-955).
 
 # Algorithm
 1. Linear static analysis: K·u₁ = F
@@ -107,7 +108,8 @@ function solve_pdelta!(model::Model;
     # Initial linear solve (pure path; processes the model if needed)
     _first_order_state!(model, "solve_pdelta!")
     
-    isempty(model._freeDOFs) && return PDeltaResult(0, NaN)   # no free DOFs: no sway, ratio undefined
+    isempty(model._freeDOFs) && throw(ArgumentError("solve_pdelta!: the model has no free DOFs " *
+        "(every DOF is fixed); there is no second-order state."))   # 0067 R-2 (i), as modal_analysis (A-955)
     
     # Store first-order displacement for amplification calculation
     u_first = copy(model.u)
@@ -219,7 +221,7 @@ state: [`ElementInternalForces`](@ref) then recovers with K_G, and `check_equili
 refuses it.
 """
 function _post_process_pdelta!(model::Model)
-    post_process_elements!(model)
+    _post_process_elements!(model)
     Kg = _assemble_geometric_stiffness(model, true)   # adds R·K_G,e·u_e to the end forces
     dPf = _pdelta_load_shift!(model, true)             # adds R·(Q_e(N) − Q_e) to them
     Kg = _with_link_kg(model, Kg, dPf)                 # the links' own term (0061 Q2, A-765)
