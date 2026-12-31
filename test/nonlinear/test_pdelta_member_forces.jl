@@ -95,8 +95,10 @@ end
         @test norm(g[free] - m._P[free]) <= 1e-10 * scale
         # Supports: Σ member end forces = load + reaction (the force the support applies).
         @test norm(g[fixed] - m._P[fixed] - m.reactions[fixed]) <= 1e-10 * scale
-        # The first-order end forces miss by the P-Δ shears (the pre-A-469 forces).
-        Asap.post_process_elements!(m)
+        # The first-order end forces miss by the P-Δ shears (the pre-A-469 forces): the kernel
+        # `_post_process_elements!` (post_process_elements! on this state now writes the P-Δ
+        # forces, critic S1 of A-778).
+        Asap._post_process_elements!(m)
         g1 = _a469_gather(m)
         @test norm(g1[free] - m._P[free]) >= 1e-3 * scale
         @test Asap._assemble_geometric_stiffness(m, true) == Kg     # the same K_G it adds from
@@ -290,22 +292,32 @@ end
               hypot.(o2.Dy, o2.Dz)
     end
 
-    @testset "3e. post_process! refuses a P-Δ u (A-778)" begin
+    @testset "3e. post-processing a P-Δ u writes the P-Δ results (A-778, critic S1)" begin
+        # post_process! (every target), reactions! and post_process_elements! on a
+        # solve_pdelta! state post-process it again with its own K_G (_post_process_pdelta!),
+        # not first-order: the results solve_pdelta! wrote, bitwise. Before: post_process!
+        # threw (A-778), and reactions! / post_process_elements! wrote first-order results
+        # under the :pdelta mark (critic S1, 31 Dec 2026).
         m, els = _a469_frame()
         solve_pdelta!(m; tol = 1e-13, max_iter = 100)
         f0 = [copy(el.forces) for el in els]; r0 = copy(m.reactions)
+        same() = m._reactions_from === :pdelta && m.reactions == r0 &&
+                 all(els[i].forces == f0[i] for i in eachindex(els))
         for t in (:all, :nodes, :elements, :none)
-            err = try Asap.post_process!(m; targets = t); nothing catch e; e end
-            @test err isa ArgumentError && occursin("A-778", err.msg)
+            Asap.post_process!(m; targets = t)
+            @test same()
         end
-        # Nothing was written: the state is still the second-order one, and read as such.
-        @test m._reactions_from === :pdelta && m.reactions == r0 && all(els[i].forces == f0[i] for i in eachindex(els))
+        Asap.reactions!(m)
+        @test same()
+        Asap.post_process_elements!(m)
+        @test same()
         @test_throws ArgumentError assemble_geometric_stiffness(m; state = :first_order)
-        @test assemble_geometric_stiffness(m; state = :pdelta) isa AbstractMatrix
-        # A linear state is post-processed as before.
+        # A linear state is post-processed as before (first-order, :linear).
         Asap._first_order_state!(m, "test")
-        Asap.post_process!(m)
-        @test m._reactions_from === :linear
+        f1 = [copy(el.forces) for el in els]; r1 = copy(m.reactions)
+        Asap.reactions!(m); Asap.post_process_elements!(m); Asap.post_process!(m)
+        @test m._reactions_from === :linear && m.reactions == r1 && all(els[i].forces == f1[i] for i in eachindex(els))
+        @test r1 != r0
     end
 
     @testset "3c. one-pass K_G assembly = the entry-by-entry insertion (A-708)" begin

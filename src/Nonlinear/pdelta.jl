@@ -221,7 +221,7 @@ state: [`ElementInternalForces`](@ref) then recovers with K_G, and `check_equili
 refuses it.
 """
 function _post_process_pdelta!(model::Model)
-    post_process_elements!(model)
+    _post_process_elements!(model)
     Kg = _assemble_geometric_stiffness(model, true)   # adds R·K_G,e·u_e to the end forces
     dPf = _pdelta_load_shift!(model, true)             # adds R·(Q_e(N) − Q_e) to them
     Kg = _with_link_kg(model, Kg, dPf)                 # the links' own term (0061 Q2, A-765)
