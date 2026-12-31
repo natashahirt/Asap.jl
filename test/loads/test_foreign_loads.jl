@@ -58,7 +58,8 @@ _a32_msg(f) = try f(); "" catch e; e isa ArgumentError ? e.msg : "not an Argumen
         nB, sB = _a32_plate(:b)
         process!(Model(nB, sB, Asap.AbstractLoad[AreaLoad(sB, 1.0e3)]))
         nA, sA = _a32_plate(:a)
-        mA = Model(nA, sA, Asap.AbstractLoad[AreaLoad(sA, 1.0e3), AreaLoad(sB, 1.0e3; id = :strayA)])
+        mA = Model(nA, sA, Asap.AbstractLoad[AreaLoad(sA, 1.0e3),
+                                             AreaLoad(ShellTri3[sA[1], sB[2]], 1.0e3; id = :strayA)])   # mixed: the 2nd is foreign
         msg = _a32_msg(() -> process!(mA))
         @test occursin("populate_loads!: load 2, AreaLoad :strayA: shell (id :b) is not a shell element of this model", msg)
     end
