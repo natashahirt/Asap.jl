@@ -823,7 +823,7 @@ _block_el(model::Model, b::Tuple{Symbol, Int}) = b[1] === :frame ? model.frame_e
 The solved clusters of a sensitivity call (0107 §5.2): those of `members` (a map's
 `_clusters`) or, when `nothing`, those the decision pass solves in some column of the full
 displacements `X` under the loads `Fs` (`p − pf`, every DOF); each with its block and, per
-column, z (`_block_z`). Also `pos` (DOF → solve position) and `skip`, the block elements,
+column, z (`_block_z`) and each member's K̂_e u_e (`Ku`, rounded once). Also `pos` (DOF → solve position) and `skip`, the block elements,
 whose terms the 256-bit pass replaces. `nothing` when there is none.
 """
 function _sens_state(model::Model, f::StiffnessFactor, X::AbstractMatrix{Float64},
@@ -847,14 +847,22 @@ function _sens_state(model::Model, f::StiffnessFactor, X::AbstractMatrix{Float64
     end
     lk = _link_maps(model)
     cls = _cluster_groups(model, all_members, lk, decs)
-    blocks, Z = setprecision(BigFloat, _RECOVERY_BITS) do
+    blocks, Z, Ku = setprecision(BigFloat, _RECOVERY_BITS) do
         bl = [_cluster_block(model, c, lk, false, who) for c in cls]
-        bl, [[_block_z(B, lk, view(Fs, :, b), view(X, :, b)) for b in axes(X, 2)] for B in bl]
+        zs = [[_block_z(B, lk, view(Fs, :, b), view(X, :, b)) for b in axes(X, 2)] for B in bl]
+        kus = map(eachindex(cls)) do k                # K̂_e u_e of each member, per column
+            B = bl[k]
+            map(cls[k].members) do e
+                q = findfirst(==((:frame, e)), B.blk)
+                [Float64.(B.Kel[q] * (B.Gel[q] * zs[k][b][B.coords[q]])) for b in axes(X, 2)]
+            end
+        end
+        bl, zs, kus
     end
     pos = zeros(Int, model.nDOFs); pos[f._dofs] = eachindex(f._dofs)
     skip = IdSet{AbstractElement}()
     for B in blocks, b in B.blk; push!(skip, _block_el(model, b)); end
-    return (cls = cls, lk = lk, blocks = blocks, Z = Z, pos = pos, skip = skip, X = X)
+    return (cls = cls, lk = lk, blocks = blocks, Z = Z, Ku = Ku, pos = pos, skip = skip, X = X)
 end
 
 """Whether seed `idx` moves or seeds element `el` (as `_touched_elements`)."""
@@ -904,6 +912,15 @@ function _sens_seed(model::Model, st, s, Fl::AbstractMatrix{Float64}, buf)
         bufB = _FrameKBuffers(typeof(_tangent_number(big(0.0), big(0.0))))
         map(eachindex(st.cls)) do k
             B = st.blocks[k]; c = st.cls[k]; nU = B.nU
+            # a cluster the seed leaves alone (no block element touched, `Fl` zero on the rows
+            # of U and of the reactions): every term is zero, exactly
+            quiet(j) = all(q -> all(iszero, view(Fl, gv[q], :)), nzrange(G, j))
+            if !any(b -> _seed_touches(_block_el(model, b), idx), B.blk) && all(quiet, B.U) &&
+               all(quiet, c.reactions)
+                z = [zeros(T, nU) for _ in 1:nb]
+                return (E = Nothing[nothing for _ in B.blk], vU = z, y = z,
+                        dKu = [zeros(12, nb) for _ in c.members], rp = zeros(length(c.reactions), nb))
+            end
             E = map(eachindex(B.blk)) do q
                 el = _block_el(model, B.blk[q])
                 _seed_touches(el, idx) || return nothing
@@ -1057,21 +1074,18 @@ function _foreach_cluster_partial(fn, model::Model, rm, own, st, sd, pc, s)
     for (r, row) in enumerate(rm.rows)
         k = own[r]
         k == 0 && continue
-        c = st.cls[k]; B = st.blocks[k]
+        c = st.cls[k]
         if row.quantity === :reaction
             kk = findfirst(==(model.nodes[row.target].globalID[row.k]), c.reactions)
             for b in 1:pc.nb; fn(r, b, sd[k].rp[kk, b]); end
             continue
         end
         e = row.target; el = model.frame_elements[e]::Element
-        i = findfirst(==(e), c.members); q = findfirst(==((:frame, e)), B.blk)
+        i = findfirst(==(e), c.members)
         g = _dual_member(el, idx, pc.member.buf)
         sc = pc.member.sc
         for b in 1:pc.nb
-            Ku0 = setprecision(BigFloat, _RECOVERY_BITS) do
-                Float64.(B.Kel[q] * (B.Gel[q] * st.Z[k][b][B.coords[q]]))
-            end
-            Kud = _tangent_number.(Ku0, sd[k].dKu[i][:, b])
+            Kud = _tangent_number.(st.Ku[k][i][b], sd[k].dKu[i][:, b])
             loads = pc.member.by_el[b][e]
             sc.xs[1] = row.ξ * g.ep.L
             magof(l) = _dual_magnitude(l, get(idx.loads, l, _ZERO_LOAD_SEED), idx)

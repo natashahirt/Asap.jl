@@ -447,6 +447,12 @@ end
         post_process!(m)
         @test m.reactions == r
         @test any(c -> c.status === :solved, Asap._recovery_clusters(m))
+        # M17: Q at a stub length where e_C lies between floor_C and 2·floor_C (outside the
+        # close band, so floor_C is the one-step floor): solved, since e_C > floor_C.
+        m = _sr_Q(0.003177257525083612)
+        cl = Asap._recovery_clusters(m)
+        @test length(cl) == 1 && 1 < cl[1].e / cl[1].floor <= 2
+        @test cl[1].status === :solved
     end
 
     @testset "T-pdelta: second-order analysis refused on a solved cluster" begin
@@ -674,7 +680,6 @@ _sr_end(f, q) = q === :P ? -f[1] : q === :Vy ? f[2] : q === :Vz ? f[3] : q === :
 
     @testset "T11: derivatives on P at 5e-7 against 512-bit central differences" begin
         m = _sr_P(5e-7)
-        f = factor_stiffness(m)
         st, pt, cn, ld = m.frame_elements[1], m.nodes[2], m.nodes[3], m.loads[1]
         # (name, seed, dX, dE, dl): unit-relative seeds (1 m, ΔE = E, Δload = load)
         cases = [("stub top x", ParameterSeed(; nodes = [pt => (1.0, 0.0, 0.0)]), Dict(pt => (1.0, 0.0, 0.0)), Dict(), Dict()),
@@ -682,38 +687,48 @@ _sr_end(f, q) = q === :P ? -f[1] : q === :Vy ? f[2] : q === :Vz ? f[3] : q === :
                  ("stub E", ParameterSeed(; frames = [st => (; E = 2e11)]), Dict(), Dict(st => 2e11), Dict()),
                  ("load", ParameterSeed(; loads = [ld => collect(ld.value)]), Dict(), Dict(), Dict(ld => 1.0)),
                  ("corner x (control)", ParameterSeed(; nodes = [cn => (1.0, 0.0, 0.0)]), Dict(cn => (1.0, 0.0, 0.0)), Dict(), Dict())]
-        seeds = [c[2] for c in cases]
-        basis = [m.loads]
-        U = solve(f, load_matrix(m, f, basis))
-        rows = RecoveryRow[]
-        for e in eachindex(m.frame_elements), q in (:P, :Vz, :My); push!(rows, RecoveryRow(q, e, 0, 0.0)); end
-        for d in m._fixedDOFs; push!(rows, RecoveryRow(:reaction, (d - 1) ÷ 6 + 1, (d - 1) % 6 + 1, 0.0)); end
-        rm = recovery_map(m, f, rows, basis)
-        @test rm._clusters == [[1]]
-        D0 = zeros(length(rows), 1); demands!(D0, rm, f, U)
-        du1 = displacement_tangent(m, f, m.u, seeds)
-        dU = displacement_tangent(m, f, U, basis, seeds)
-        dD = demand_tangent(m, f, rm, U, dU, basis, seeds)
-        W = [sin(1.7r) for r in eachindex(rows), _ in 1:1]
-        ga = demand_adjoint(m, f, rm, U, W, basis, seeds)
-        wu = [m._DOFs[d] ? cos(0.3d) : 0.0 for d in 1:m.nDOFs]
-        gu = displacement_adjoint(m, f, m.u, wu, seeds)
-        # rel ≤ 1e-8, abs ≤ 1e-9 of the scale: the larger of the largest true derivative and
-        # the outputs themselves (the seeds are unit-relative)
-        err(a, b, sc) = maximum(abs.(a .- b) ./ (1e-8 .* abs.(b) .+ 1e-9 * sc))
-        for (j, (name, _, dX, dE, dl)) in enumerate(cases)
-            du_r, dR_r, df_r = _sr_ref_deriv(m, dX, dE, dl)
-            Dref = [row.quantity === :reaction ? dR_r[findfirst(==(m.nodes[row.target].globalID[row.k]), m._fixedDOFs)] :
-                    _sr_end(df_r[row.target], row.quantity) for row in rows]
-            su = max(maximum(abs, du_r), maximum(abs, m.u)); sd = max(maximum(abs, Dref), maximum(abs, D0))
-            e_u1 = err(du1[:, j], du_r, su)
-            e_ub = err(full_displacements(f, dU[:, :, j])[:, 1], du_r, su)
-            e_d = err(dD[:, 1, j], Dref, sd)
-            @test e_u1 <= 1 && e_ub <= 1 && e_d <= 1
-            # adjoint = Wᵀ·tangent to 1e-12 of the same scale
-            @test abs(ga[j] - dot(W, dD[:, 1, j])) <= 1e-12 * sum(abs, W) * sd
-            @test abs(gu[j] - dot(wu, du1[:, j])) <= 1e-12 * sum(abs, wu) * su
-            @info "0107 T11 $name" e_u1 e_ub e_d
+        # Pt: P with loads on the stub top (the cluster's U: (Gᵀ dF)_U) and on the pin (a
+        # reaction row of the cluster), each seeded alone
+        mt = _sr_model([(0.0, 0.0), (0.0, 5e-7), (0.0, 3.0), (6.0, 3.0), (6.0, 0.0)], [(1, 2), (2, 3), (3, 4), (4, 5)],
+                       [1, 2, 13, 14], (P = copy(_SR_P5); P[1] = 2e3; P[4] = 3e3; P[5] = -2e4; P))
+        lt, lp = (only(l for l in mt.loads if l.node === mt.nodes[a]) for a in (2, 1))
+        casest = [("stub-top load (U)", ParameterSeed(; loads = [lt => collect(lt.value)]), Dict(), Dict(), Dict(lt => 1.0)),
+                  ("pin load (reaction row)", ParameterSeed(; loads = [lp => collect(lp.value)]), Dict(), Dict(), Dict(lp => 1.0))]
+        for (m, cases) in ((m, cases), (mt, casest))
+            f = factor_stiffness(m)
+            seeds = [c[2] for c in cases]
+            basis = [m.loads]
+            U = solve(f, load_matrix(m, f, basis))
+            rows = RecoveryRow[]
+            for e in eachindex(m.frame_elements), q in (:P, :Vz, :My); push!(rows, RecoveryRow(q, e, 0, 0.0)); end
+            for d in m._fixedDOFs; push!(rows, RecoveryRow(:reaction, (d - 1) ÷ 6 + 1, (d - 1) % 6 + 1, 0.0)); end
+            rm = recovery_map(m, f, rows, basis)
+            @test rm._clusters == [[1]]
+            D0 = zeros(length(rows), 1); demands!(D0, rm, f, U)
+            du1 = displacement_tangent(m, f, m.u, seeds)
+            dU = displacement_tangent(m, f, U, basis, seeds)
+            dD = demand_tangent(m, f, rm, U, dU, basis, seeds)
+            W = [sin(1.7r) for r in eachindex(rows), _ in 1:1]
+            ga = demand_adjoint(m, f, rm, U, W, basis, seeds)
+            wu = [m._DOFs[d] ? cos(0.3d) : 0.0 for d in 1:m.nDOFs]
+            gu = displacement_adjoint(m, f, m.u, wu, seeds)
+            # rel ≤ 1e-8, abs ≤ 1e-9 of the scale: the larger of the largest true derivative and
+            # the outputs themselves (the seeds are unit-relative)
+            err(a, b, sc) = maximum(abs.(a .- b) ./ (1e-8 .* abs.(b) .+ 1e-9 * sc))
+            for (j, (name, _, dX, dE, dl)) in enumerate(cases)
+                du_r, dR_r, df_r = _sr_ref_deriv(m, dX, dE, dl)
+                Dref = [row.quantity === :reaction ? dR_r[findfirst(==(m.nodes[row.target].globalID[row.k]), m._fixedDOFs)] :
+                        _sr_end(df_r[row.target], row.quantity) for row in rows]
+                su = max(maximum(abs, du_r), maximum(abs, m.u)); sd = max(maximum(abs, Dref), maximum(abs, D0))
+                e_u1 = err(du1[:, j], du_r, su)
+                e_ub = err(full_displacements(f, dU[:, :, j])[:, 1], du_r, su)
+                e_d = err(dD[:, 1, j], Dref, sd)
+                @test e_u1 <= 1 && e_ub <= 1 && e_d <= 1
+                # adjoint = Wᵀ·tangent to 1e-12 of the same scale
+                @test abs(ga[j] - dot(W, dD[:, 1, j])) <= 1e-12 * sum(abs, W) * sd
+                @test abs(gu[j] - dot(wu, du1[:, j])) <= 1e-12 * sum(abs, wu) * su
+                @info "0107 T11 $name" e_u1 e_ub e_d
+            end
         end
         # a seed that moves a link on a solved cluster's block is refused (PL)
         m = _sr_PL(5e-7)
