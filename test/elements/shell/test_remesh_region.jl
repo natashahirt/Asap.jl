@@ -7,12 +7,14 @@ point is added on the chain, so the new triangles splice into the mesh around it
 Checked: each chain segment is an edge of exactly one new triangle; the triangles
 tile the chain polygon (area) and each patch (tagged area); two calls give the same
 mesh; bad input throws; a regular square chain gives no angle under 20°; a remeshed
-zone spliced into a solved plate solves as a fresh model of the same triangles.
+zone spliced into a solved plate solves as a fresh model of the same triangles;
+`interior_nodes` (A-1087): a column Node is kept as itself, `footprint_links` ties the
+rebuilt zone to it, bad interior Nodes throw, and the default leaves the mesh unchanged.
 =#
 
 using Test
 using Asap
-using Asap: get_nodes, remesh_region, shell_shape_ok   # internal (0067: not exported)
+using Asap: get_nodes, remesh_region, shell_shape_ok, footprint_links   # internal (0067: not exported)
 using LinearAlgebra
 
 _plan_area(s) = (p = [nd.position for nd in s.nodes];
@@ -213,5 +215,75 @@ end
         @test norm(model.u - fresh.u) <= 1e-10 * norm(fresh.u)
         @test norm(model.reactions - fresh.reactions) <= 1e-10 * norm(fresh.reactions)
         @test sum(model.reactions[3:6:end]) ≈ q * 16.0 rtol = 1e-10
+    end
+
+    @testset "interior_nodes: a column Node kept through a rebuild (A-1087)" begin
+        corners = [Node([0.0, 0.0, 0.0], :pinned), Node([4.0, 0.0, 0.0], :pinned),
+                   Node([4.0, 4.0, 0.0], :pinned), Node([0.0, 4.0, 0.0], :pinned)]
+        plate = Shell(corners, sec; edge_support_type = :pinned, target_edge_length = 0.5)  # nodes every 0.5 m
+        at(x, y) = only(nd for nd in get_nodes(plate) if hypot(nd.position[1] - x, nd.position[2] - y) < 1e-9)
+        ring = [(1.0, 1.0), (3.0, 1.0), (3.0, 3.0), (1.0, 3.0)]
+        chain = Node[]
+        for i in 1:4, k in 0:3
+            a, b = ring[i], ring[mod1(i + 1, 4)]
+            push!(chain, at(a[1] + k / 4 * (b[1] - a[1]), a[2] + k / 4 * (b[2] - a[2])))
+        end
+        push!(chain, chain[1])
+        col = at(2.0, 2.0)
+        pos = col.position
+        patch = ShellPatch(2.0, 2.0, 0.4, 0.4, stiff; id = :col)
+        new = remesh_region(chain, sec; target_edge_length = 0.3, min_angle = amin, patches = [patch],
+                            interior_nodes = [col])
+        @test any(s -> any(nd -> nd === col, s.nodes), new)          # the same object, not a copy
+        @test col.position === pos && col.position == (2.0, 2.0, 0.0) # at its own position
+        @test count(nd -> nd === col, get_nodes(new)) == 1
+        @test all(==(1), _segment_uses(new, chain))
+        @test sum(_plan_area, new) ≈ 4.0 rtol = 1e-12
+        @test sum(_plan_area(s) for s in new if s.id == :col) ≈ 0.16 rtol = 1e-12
+        links = footprint_links(new, col, patch.vertices)
+        @test !isempty(links) && all(l -> l.nodeA === col, links)
+
+        # Spliced into the plate: the column Node is one model node and the model solves.
+        incenter(s) = all(1 < sum(nd.position[j] for nd in s.nodes) / 3 < 3 for j in 1:2)
+        spliced = [filter(!incenter, plate); new]
+        model = Model(get_nodes(spliced), spliced, Asap.AbstractLoad[AreaLoad(spliced, 5e3)])
+        @test count(nd -> nd === col, model.nodes) == 1
+        append!(model.links, links)
+        Asap._first_order_state!(model, "test")
+        @test sum(model.reactions[3:6:end]) ≈ 5e3 * 16.0 rtol = 1e-10
+
+        # Refusals, each naming the node and its position.
+        rr(nds; kw...) = remesh_region(chain, sec; target_edge_length = 0.3, min_angle = amin,
+                                       interior_nodes = nds, kw...)
+        @test_throws r"at \(5\.0, 2\.0, 0\.0\) m is not strictly inside" rr([Node([5.0, 2.0, 0.0], :free)])
+        @test_throws r"at \(3\.0, 2\.2, 0\.0\) m is not strictly inside" rr([Node([3.0, 2.2, 0.0], :free)])  # on the chain
+        @test_throws r"is not strictly inside" rr([chain[3]])                                                    # a chain Node
+        @test_throws r"at \(1\.5, 2\.0, 0\.0\) m is on a constrained line" rr([Node([1.5, 2.0, 0.0], :free)];
+            constrained_lines = [[(1.2, 1.5), (1.8, 2.5)]])
+        @test_throws r"at \(2\.0, 2\.2, 0\.0\) m is on a patch or region outline" rr([Node([2.0, 2.2, 0.0], :free)];
+            patches = [patch])
+        @test_throws r"at \(2\.0, 2\.0, 0\.0\) m is given twice" rr([col, col])
+        @test_throws r"nodes closer than 1e-6 m share a mesh point" rr([col, Node([2.0 + 5e-7, 2.0, 0.0], :free)])
+        @test_throws r"not on the shell plane" rr([Node([2.0, 2.0, 0.01], :free)])
+
+        # An off-centre column is meshed (critic of 5d064ad: grid points 0.3h from the Node
+        # threw 20° at 16–32 of these 81 positions per h; _NODE_CLEARANCE = 0.5).
+        for h in (0.35, 0.3, 0.25, 0.2), ox in range(-0.2, 0.2; length = 9), oy in range(-0.2, 0.2; length = 9)
+            nd = Node([2.0 + ox, 2.0 + oy, 0.0], :free)
+            sh = remesh_region(chain, sec; target_edge_length = h, min_angle = 1e-6, interior_nodes = [nd])
+            @test all(s -> shell_shape_ok(s, amin; normal = up), sh) && any(s -> any(x -> x === nd, s.nodes), sh)
+        end
+
+        # A Node welded away by a sliver throws (it is protected), never vanishes: two
+        # Nodes 1.5e-6 m apart (outside the 1e-6 m merge) in a 4 cm zone.
+        tiny = _chain([(0.0, 0.0), (0.04, 0.0), (0.04, 0.04), (0.0, 0.04)], 4)
+        @test_throws r"in no mesh triangle \(welded to the node" remesh_region(tiny, sec; target_edge_length = 0.01,
+            min_angle = 1e-6, interior_nodes = [Node([0.02, 0.02, 0.0], :free), Node([0.02 + 1.5e-6, 0.02, 0.0], :free)])
+
+        # The default: an empty interior_nodes gives the mesh of a call without it.
+        key(sh) = [([nd.position for nd in s.nodes], [nd in Base.IdSet{Node}(chain) for nd in s.nodes]) for s in sh]
+        @test isequal(key(remesh_region(chain, sec; target_edge_length = 0.3, min_angle = amin, patches = [patch])),
+                      key(remesh_region(chain, sec; target_edge_length = 0.3, min_angle = amin, patches = [patch],
+                                        interior_nodes = Node[])))
     end
 end

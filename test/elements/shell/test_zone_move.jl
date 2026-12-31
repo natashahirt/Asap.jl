@@ -141,6 +141,13 @@ _zm_area(s) = (p = s.nodes[1].position; q = s.nodes[2].position; r = s.nodes[3].
         now = [n.position for n in m.nodes]
         @test_throws "zone c7" move_zones!(m, shells, _zm_regions(1.25, 1.25), [zone => _zm_loops(1.25, 1.25)])
         @test all(i -> m.nodes[i].position === now[i], eachindex(m.nodes))
+        # A-1087: the engine tells "rebuild this zone" apart from bad input by the kind.
+        e = try move_zones!(m, shells, _zm_regions(1.25, 1.25), [zone => _zm_loops(1.25, 1.25)]) catch x; x end
+        @test e isa AsapAnalysisError && e.kind === :zone_shape
+        @test e.data.zones == [:c7] && length(e.data.worst) == 1 && length(e.data.worst[1]) == 3
+        @test e.data.min_angle == deg2rad(20)
+        @test occursin("zone c7: ", e.message) && occursin("nothing moved. Rebuild the zone", e.message)
+        @test all(i -> m.nodes[i].position === now[i], eachindex(m.nodes))
     end
 
     @testset "a model never processed is refused before anything moves" begin
@@ -162,6 +169,11 @@ _zm_area(s) = (p = s.nodes[1].position; q = s.nodes[2].position; r = s.nodes[3].
         ecc = _zm_loops(0.5, 0.5); ecc[1] = [(p[1] + (p[1] > 3 ? 0.1 : 0.0), p[2]) for p in ecc[1]]
         @test_throws "eccentric resize" move_zones!(m, shells, _zm_regions(0.5, 0.5), [zone => ecc])
         @test_throws "new loops have" move_zones!(m, shells, _zm_regions(0.5, 0.5), [zone => _zm_loops(0.5, 0.5)[1:2]])
+        # these stay bad input (A-1087 changes only the step-2 shape refusal)
+        @test_throws ArgumentError move_zones!(m, shells, _zm_regions(0.5, 0.5), [zone => l])
+        @test_throws ArgumentError move_zones!(m, shells, _zm_regions(0.5, 0.5), [zone => _zm_loops(0.5, 0.5), zone => _zm_loops(0.5, 0.5)])
+        @test_throws ArgumentError move_zones!(m, shells, _zm_regions(0.5, 0.5), [zone => ecc])
+        @test_throws ArgumentError move_zones!(m, shells, _zm_regions(0.5, 0.5), [zone => _zm_loops(0.5, 0.5)[1:2]])
     end
 
     @testset "zone_map refusals name the zone" begin

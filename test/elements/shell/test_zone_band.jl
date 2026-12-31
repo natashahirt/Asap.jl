@@ -241,8 +241,26 @@ _zb_pos(m) = [n.position for n in m.nodes]
         zb = zone_map(sc, (_ZB_X[2], 3.5), L0[2]; id = :bandB, direction = (0.0, 1.0), free = [3], seams = [2])
         nowc = _zb_pos(mc)
         @test_throws "region" move_zones!(mc, sc, _zb_regions(top1), [za => L[1], zb => L[2]])
+        @test_throws ArgumentError move_zones!(mc, sc, _zb_regions(top1), [za => L[1], zb => L[2]])   # step 3 stays bad input
+        @test_throws ArgumentError move_zones!(m, shells, _zb_regions(top1), [zA => bad, zB => L[2]])
+        @test_throws ArgumentError move_zones!(m, shells, _zb_regions(top1), [zA => L[1], zdup => L[2]])
         @test all(i -> mc.nodes[i].position === nowc[i], eachindex(mc.nodes))
         @test all(i -> m.nodes[i].position === now[i], eachindex(m.nodes))
+    end
+
+    @testset "every zone that fails its shape check is named; nothing moves (A-1087)" begin
+        # min_angle = 59°: both zones fail step 2; every one is checked before the throw.
+        now = _zb_pos(m)
+        L = _zb_loops(0.5, 0.5, top1)
+        e = try move_zones!(m, shells, _zb_regions(top1), [zA => L[1], zB => L[2]]; min_angle = deg2rad(59)) catch x; x end
+        @test e isa AsapAnalysisError && e.kind === :zone_shape
+        @test e.data.zones == [:bandA, :bandB]
+        @test length(e.data.worst) == 2 && e.data.min_angle == deg2rad(59)
+        @test occursin("zone bandA: ", e.message) && occursin("zone bandB: ", e.message)
+        @test count("Rebuild the zone", e.message) == 1 && endswith(e.message, "nothing moved. Rebuild the zones")
+        @test all(i -> m.nodes[i].position === now[i], eachindex(m.nodes))
+        # the model reads as before the call: it solves without a refusal
+        @test _zb_compliance(m, shells)[1] isa Float64
     end
 
     @testset "zone_map refusals for a band" begin
