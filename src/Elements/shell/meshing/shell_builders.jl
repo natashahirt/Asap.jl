@@ -448,7 +448,9 @@ with id `id`.
   boundary segments, which would put points on the chain.
 - `min_angle`: the smallest interior angle the caller accepts (rad, required, in
   `(0, π/3]`). Every new triangle is checked with [`shell_shape_ok`](@ref) against
-  +z; if any fails, the call throws, naming the worst triangle.
+  +z; if any fails, the call throws `AsapAnalysisError(:zone_shape, …)` naming the worst
+  triangle, as `move_zones!` does (A-1087). `remesh_region` has no zone id, so
+  `data.zones` is empty; the caller knows which zone it rebuilt.
 - `patches`, `regions`, `constrained_lines`: as in `Shell` (plan coordinates, m).
   Patch and region outlines are mesh edges, so each patch's tagged area is exact. A
   remeshed region is part of a mesh, so `region_triangles` is not run here; run it on
@@ -456,19 +458,21 @@ with id `id`.
 - `interior_nodes`: existing `Node`s (a column's Node, so `footprint_links` can tie the
   rebuilt zone to it) that become triangle corners at their own positions, as in
   `Shell`: the same objects, so their DOFs are shared (register A-1087). Each must be on
-  the level plane (1e-3 m), strictly inside the chain and off every constrained line and
-  patch or region outline: more than 1e-6 m (the mesher's point-merge distance) from
-  each. A grid point closer than `_NODE_CLEARANCE · h` to one is dropped, so the Node
-  takes its place.
+  the level plane (1e-3 m), strictly inside the chain and off every patch or region
+  outline: more than 1e-6 m (the mesher's point-merge distance) from each. A Node within
+  1e-6 m of a constrained line (on it, at a vertex or at a crossing) is a vertex of the
+  line, as in `Shell`: the line is split at the Node's own position, and a vertex within
+  1e-6 m merges onto it, so the line's mesh edges run through the Node (A-1087 amendment:
+  column Nodes on cell and panel lines). A grid point closer than
+  `_NODE_CLEARANCE · h` to a Node is dropped, so the Node takes its place.
 
 Throws `ArgumentError` for an open chain, fewer than 3 nodes, a self-crossing or
 touching chain, nodes off the level plane, a constrained line with a non-finite
 vertex or a piece outside the chain, a patch vertex outside the chain, a patch outline or constrained line that
 meets the chain away from a chain node, and when the triangulation leaves a chain
-segment in other than exactly one triangle, or when a new triangle fails
-`shell_shape_ok(tri, min_angle)`, and, naming the node and its position, for an
+segment in other than exactly one triangle, and, naming the node and its position, for an
 interior Node given twice, off the plane, not strictly inside the chain, on a
-constrained line or patch or region outline, or within 1e-6 m of another.
+patch or region outline, or within 1e-6 m of another.
 """
 function remesh_region(
     chain::Vector{Node},
@@ -526,10 +530,10 @@ function remesh_region(
         findfirst(x -> x === nd, interior_nodes) == k || throw(ArgumentError("$what is given twice"))
         _point_in_polygon(p, pts) && chain_dist(p) > tol || throw(ArgumentError(
             "$what is not strictly inside the chain (distance to it $(chain_dist(p)) m, tolerance $tol m)"))
-        _near_constrained_line(p, lines, tol) && throw(ArgumentError("$what is on a constrained line"))
         _near_constrained_line(p, patch_lines, tol) && throw(ArgumentError(
             "$what is on a patch or region outline"))
     end
+    lines = _split_lines_at_points(lines, node_pts, tol)   # a Node on a line is its vertex, as in `Shell`
 
     lines = _split_constrained_lines(vcat(lines, patch_lines), h)
     xmax, ymax = maximum(first, pts), maximum(last, pts)
@@ -582,11 +586,12 @@ function remesh_region(
     bad = [s for s in shells if !shell_shape_ok(s, min_angle; normal = up)]
     if !isempty(bad)
         worst = bad[argmin(_shell_min_angle.(bad))]
-        throw(ArgumentError(
+        where_ = [nd.position for nd in worst.nodes]
+        throw(AsapAnalysisError(:zone_shape,
             "remesh_region: $(length(bad)) of $(length(shells)) new triangles fail " *
             "shell_shape_ok with min_angle = $(rad2deg(min_angle))°; the worst, with nodes at " *
-            "$([nd.position for nd in worst.nodes]) m, has a smallest angle of " *
-            "$(rad2deg(_shell_min_angle(worst)))°"))
+            "$where_ m, has a smallest angle of $(rad2deg(_shell_min_angle(worst)))°",
+            (zones = Symbol[], worst = [where_], min_angle = Float64(min_angle))))
     end
 
     _apply_patches!(shells, patches)

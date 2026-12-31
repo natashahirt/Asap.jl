@@ -60,7 +60,9 @@ An analysis failure (Register A-13). `kind` is one of [`ANALYSIS_ERROR_KINDS`](@
   checked and every node is put back (bitwise) before the throw. `data` is `(zones, worst,
   min_angle)`: the ids (`Symbol`, `ZoneMap.id`) of the failing zones in the order of
   `moves`, for each the positions (m) its worst triangle's nodes would have taken, and
-  `min_angle` (rad). `message` holds one line per failing zone. A mesh-quality refusal, not
+  `min_angle` (rad). `message` holds one line per failing zone. From
+  `remesh_region` (a new triangle fails `shell_shape_ok(tri, min_angle)`): the same shape,
+  with `zones` empty (`remesh_region` takes no zone id) and `worst` its worst triangle. A mesh-quality refusal, not
   bad input: the input is valid, and the remedy is a remesh, not a corrected call.
 
 `message` is the full explanation shown by `showerror`.
