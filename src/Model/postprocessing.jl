@@ -43,6 +43,10 @@ reduction (`model._T`, proposal 0061), the one every solve of the model uses; th
 identity when nothing is tied. `geometric_stiffness` is the `K_G` the displacement was
 solved with (`solve_pdelta!` passes it): the reactions then balance the loads in the
 deformed configuration. See `_restrained_rows!`.
+
+The rows a near-rigid cluster owns (`model._recovery`, written by [`post_process!`](@ref);
+proposal 0107 §4.3) are then overwritten by the cluster's 256-bit solve: every restrained DOF
+whose `Gᵀ` row touches a flagged member's DOF.
 """
 function reactions!(model::Model; geometric_stiffness = nothing)
     if length(model.reactions) == model.nDOFs
@@ -56,6 +60,8 @@ function reactions!(model::Model; geometric_stiffness = nothing)
     r .= r .- model._P .+ model._Pf
     T = model._T
     _restrained_rows!(model.reactions, model, r, T === nothing ? nothing : T.G)
+    rec = _live_recovery(model)
+    rec === nothing || _route_reactions!(model.reactions, model, rec)
     return model.reactions
 end
 
@@ -89,7 +95,8 @@ end
 
 The end-force kernel: `element.forces = R·(K·u_e + Q)` (local, at the nodes) for every
 frame element, `u_e` the element's entries of `model.u`. Geometric stiffness reads
-`element.forces[1]`. Shells have no `forces`.
+`element.forces[1]`. Shells have no `forces`. A member flagged near-rigid
+(`model._recovery`, proposal 0107 §5.1) takes `K·u_e` from its cluster's 256-bit solve.
 """
 function post_process_elements!(model::Model)
     u_e  = Vector{Float64}(undef, 12)  # Element displacement buffer
@@ -101,6 +108,9 @@ function post_process_elements!(model::Model)
         for i in 1:12; Ku_e[i] += element.Q[i]; end
         mul!(element.forces, element.R, Ku_e)
     end
+    rec = _live_recovery(model)
+    rec === nothing || _route_member_forces!(model, rec)
+    return nothing
 end
 
 """
@@ -141,6 +151,12 @@ Post process a model from its displacements `model.u`.
 - `:nodes`    — reactions + node result fields only
 - `:none`     — skip all post-processing
 
+First the near-rigid members of `model.u` are flagged, and their clusters decided and
+solved (`model._recovery`, proposal 0107 §3–§5.1; `nothing` when none is flagged, and with
+`:none`; when one is, the stiffness is factored once for the decision);
+[`reactions!`](@ref) and [`post_process_elements!`](@ref) then route through it. Throws
+`AsapAnalysisError` (kind `:recovery`) when a cluster that must be re-solved exceeds the
+work backstop of 0107 §3.
 The model's rigid links enter the reactions only (`Gᵀ`, see [`reactions!`](@ref)). A
 second-order state is post-processed by
 `solve_pdelta!` itself (`_post_process_pdelta!`), with the K_G of the state in the
@@ -148,6 +164,13 @@ reactions and the element forces (register A-469).
 """
 function post_process!(model::Model; targets::Symbol = :all)
     _check_solved(model, "post_process!")
+    return _post_process!(model, targets, nothing)
+end
+
+"""`post_process!` with the factor `f` that produced `model.u` (`nothing`: factored only if a
+member flags), which the near-rigid decision back-substitutes on (0107 §3)."""
+function _post_process!(model::Model, targets::Symbol, f::Union{Nothing, StiffnessFactor})
+    model._recovery = targets === :none ? nothing : _cluster_recovery(model, f)
     if targets ∈ (:all, :nodes)
         reactions!(model)
         post_process_nodes!(model)

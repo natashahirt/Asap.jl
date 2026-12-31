@@ -7,7 +7,7 @@
 # MenegrothAnalysis maps to a `CoreError` kind.
 
 """The kinds of [`AsapAnalysisError`](@ref)."""
-const ANALYSIS_ERROR_KINDS = (:mechanism, :indefinite, :equilibrium, :nonconvergence)
+const ANALYSIS_ERROR_KINDS = (:mechanism, :indefinite, :equilibrium, :nonconvergence, :recovery)
 
 """
     AsapAnalysisError(kind, message, data)
@@ -55,6 +55,17 @@ An analysis failure (Register A-13). `kind` is one of [`ANALYSIS_ERROR_KINDS`](@
   `:count_above` once the restarts are used up); `:backward_error`, `:orthonormality` (a pair fails its check);
   `:nonpositive` (a computed ω² ≤ 0 after a positive definite factor); `:inertia` (SPRAL
   SSIDS failed on the count's matrix: a nonzero flag, or a factor of rank below n).
+
+- `:recovery`: a valid model outside what the near-rigid recovery of proposal 0107
+  delivers (register A-1083, A-1086). A cluster of near-rigid frame members that must be
+  re-solved in 256 bits (`post_process!`, §3) and whose sparse LDLᵀ exceeds the work
+  backstop (`reason` `:work`, a pivot that is not positive `:pivot`, a defect); or
+  second-order analysis with such a cluster: [`solve_pdelta!`](@ref) after its first-order
+  state (`:pdelta`; the model is left in that corrected state) and `recovery_map` on a
+  factor with a geometric stiffness or with `geometric_stiffness` (`:geometric`). `data` is
+  `(reason, members, β, e, floor, work)`: the cluster's frame elements (positions in
+  `model.frame_elements`), the largest β, the recovery loss e_C and floor_C (over the load
+  scale) and the symbolic work Σc² (`NaN` for the guards).
 
 `message` is the full explanation shown by `showerror`.
 """

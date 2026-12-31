@@ -64,7 +64,7 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
     # 0067 D14: the writer `solve!(Model)` is deleted; its target is the first-order state
     # `_first_order_state!(Model, String)` that solve_buckling! and solve_pdelta! start from
     # (the same operations; the history below is solve!'s).
-    "_first_order_state!(Model)"     => (16, 0, "0060 critic: 18→16, `_mark_taken!` folded into `_mark!`. Abstract model fields reached from process!: the ownership loop over the abstract element and load vectors (`_own_all!`, 3; proposal 0060 §2.5, allocation-free), the " *
+    "_first_order_state!(Model)"     => (19, 1, "0107 piece 2 (16→19, 0→1), all on the flagged path only (a model with a near-rigid member; src/Model/cluster_recovery.jl): the `_rigid_split_estimate!` and `_frame_K_big` barriers on the abstract `Element` (2), the `_shell_K_big` barrier's call into the shell kernel in BigFloat (1), and report_call's `_tangent_value(::BigFloat)`, reached only in `_section_side`'s error message for a shell whose normal is within 1° of perpendicular to reference_normal (already refused by the Float64 assembly before recovery runs). 0060 critic: 18→16, `_mark_taken!` folded into `_mark!`. Abstract model fields reached from process!: the ownership loop over the abstract element and load vectors (`_own_all!`, 3; proposal 0060 §2.5, allocation-free), the " *
         "function barrier of the A-44 single-node-attachment check " *
         "(`_check_shell_attachment`, src/Model/analysis/processing_pipeline.jl; typed inside, own target), " *
         "abstract load vector (src/Model/preprocessing/load_assembly.jl; A-7 step 3 removed 2), " *
@@ -120,7 +120,8 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
         " A-50 step 1 (9 Dec 2026): `Model{F,S}` stores its element vectors concretely typed (loads stay `Vector{<:AbstractLoad}`, so assignment keeps the caller's vector); the target is `typeof(FM)` (`Element[]` frames, `AbstractLoad[]` loads). 4 to 3."),
     # A-8 piece 3: the recovery map. Rows reach the frame elements of a `Model` through
     # its abstract element vector, and basis columns are vectors of abstract loads.
-    "recovery_map(Model)"            => (9, 0, "Once per call: the record-check barrier " *
+    "recovery_map(Model)"            => (12, 0, "0107 piece 2 (9→12), only with a K_G (the second-order guard `_check_no_near_rigid`, src/Model/cluster_recovery.jl): per basis load, `_check_basis_load` and the two `populate_load!` dispatches of `_basis_rhs!` (the same three as load_matrix), and per flagged member the `_rigid_split_estimate!` barrier on the abstract `Element`: four sites, a net count of +3. " *
+        "Once per call: the record-check barrier " *
         "Once per basis load: `_own!` of the abstract load (0060 §2.5, critic fix 1, 9→10; with 0062 Q5's 9 to 8, 9 at the merge of 18 Dec 2026). " *
         "`_frame_record_mismatch` (src/Model/analysis/linear_solve.jl) and the `_exclude_shells` " *
         "barrier (`_factored_S`, reaction rows). Once per basis load, as load_matrix: " *

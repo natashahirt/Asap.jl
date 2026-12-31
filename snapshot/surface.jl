@@ -262,7 +262,7 @@
         "zone_map" => ["zone_map(shells::AbstractVector{ShellTri3}, centre, loops::Vector{Vector{Tuple{Float64, Float64}}}; direction, free::AbstractVector{<:Integer}, id::Symbol, seams::AbstractVector{<:Integer})"],
     ),
     constants = Dict{String, String}(
-        "ANALYSIS_ERROR_KINDS" => "(:mechanism, :indefinite, :equilibrium, :nonconvergence)::NTuple{4, Symbol}",
+        "ANALYSIS_ERROR_KINDS" => "(:mechanism, :indefinite, :equilibrium, :nonconvergence, :recovery)::NTuple{5, Symbol}",
         "MASS_CONSISTENT" => "MASS_CONSISTENT::MassMatrixType = 1",
         "MASS_LUMPED" => "MASS_LUMPED::MassMatrixType = 3",
     ),

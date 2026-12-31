@@ -53,7 +53,7 @@ function _first_order_state!(model::Model, who::String)
     model._compliance = dot(U, F)
     model.u = vec(_expand(red, reshape(U, :, 1), model.nDOFs))
     _mark_u_solved!(model)
-    post_process!(model)
+    _post_process!(model, :all, f)
     return nothing
 end
 

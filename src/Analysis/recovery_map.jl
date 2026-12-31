@@ -318,7 +318,10 @@ quantity, a target, `k` or `ξ` out of range, a reaction row on an unrestrained 
 member row on an element that is not an `Element` or has axial offsets, a shell row on an
 element that is not a `ShellTri3`, `:cut`, `:link_force` or member force rows on a factor with a
 geometric stiffness, and `geometric_stiffness` on such a factor or with a `:cut` or `:link_force` row
-(above); `DimensionMismatch` when `geometric_stiffness` is not `nDOFs × nDOFs`.
+(above); `DimensionMismatch` when `geometric_stiffness` is not `nDOFs × nDOFs`. Throws
+`AsapAnalysisError` (kind `:recovery`) on a factor with a geometric stiffness or with
+`geometric_stiffness` when a basis column's `U` has a near-rigid cluster that proposal 0107
+re-solves (§3, §6; register A-1086): those rows have no near-rigid recovery.
 """
 function recovery_map(model::Model, f::StiffnessFactor,
                       rows::AbstractVector{RecoveryRow},
@@ -364,6 +367,8 @@ function recovery_map(model::Model, f::StiffnessFactor,
             "read the caller's K_G, which has no share per element (0062 Q5)."))
         Kg = sparse(geometric_stiffness)
     end
+    # 0107 §6 (critic R3-1, A-1086): the second-order rows have no near-rigid recovery.
+    (f.has_geometric || geometric_stiffness !== nothing) && _check_no_near_rigid(model, f, basis)
     nr = length(rows)
     I = Int[]; J = Int[]; V = Float64[]
     C = zeros(nr, length(basis))

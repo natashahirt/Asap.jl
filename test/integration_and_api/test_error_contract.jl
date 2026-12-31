@@ -15,7 +15,7 @@ using Asap
     shsec = ShellSection(; t = 0.01, E = 200e9, ν = 0.3, ρ = 0.0)
 
     @testset "the analysis-error kinds and the abstract types the engine reads are exported (P4)" begin
-        @test ANALYSIS_ERROR_KINDS == (:mechanism, :indefinite, :equilibrium, :nonconvergence)
+        @test ANALYSIS_ERROR_KINDS == (:mechanism, :indefinite, :equilibrium, :nonconvergence, :recovery)   # :recovery: 0107
         @test all(n -> n in names(Asap), (:ANALYSIS_ERROR_KINDS, :FrameElement, :ElementLoad))
     end
 

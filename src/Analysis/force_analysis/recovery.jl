@@ -192,6 +192,20 @@ function _element_internal_forces(element::Element, u_e::AbstractVector{Float64}
     return ElementInternalForces(element, resolution, collect(xs), o.P, o.Mz, o.Vy, o.My, o.Vz, o.T)
 end
 
+"""The sampled forces of a member of a solved near-rigid cluster in `model._recovery` (proposal
+0107 §5.1), or `nothing` for any other element: the kernel on `K·u_e = Rᵀ·forces − Q`, the end
+forces its cluster's 256-bit solve wrote, in place of `K·u_e` from the displacements."""
+function _flagged_internal_forces(element::AbstractElement, model::Model, loads, resolution::Integer)
+    rec = _live_recovery(model)
+    (rec !== nothing && element isa Element && _is_model_frame_element(model, element) &&
+     insorted(element.elementID, rec.routed)) || return nothing
+    xs = range(0, element.length, resolution)
+    o = _forces_out(resolution); ws = _frame_scratch()
+    Ku = transpose(element.R) * element.forces .- element.Q
+    _internal_forces_Ku!(o, element, Ku, loads, xs, ws)
+    return ElementInternalForces(element, resolution, collect(xs), o.P, o.Mz, o.Vy, o.My, o.Vz, o.T)
+end
+
 """
     ElementInternalForces(element, model; resolution=20)
 
@@ -199,11 +213,15 @@ Internal force sampling for a frame element from a solved model (`model.u` and t
 model's member loads on the element). On a second-order state (`solve_pdelta!`,
 `model._reactions_from === :pdelta`) the forces are those of the matrix solved, with
 `ΔK_e` (0062) from the element's axial force ([`_element_axial_force`](@ref), the state's) and
-the P-δ moment along the member (register A-469; [`_internal_forces!`](@ref)).
+the P-δ moment along the member (register A-469; [`_internal_forces!`](@ref)). A member
+of a solved near-rigid cluster (`model._recovery`, proposal 0107 §5.1) is sampled from the end
+forces of its cluster's 256-bit solve.
 """
 function ElementInternalForces(element::AbstractElement, model::Model; resolution = 20)
     _check_solved(model, "ElementInternalForces")
     loads = get_elemental_loads(model)[element.elementID]
+    fl = _flagged_internal_forces(element, model, loads, resolution)
+    fl === nothing || return fl
     N = model._reactions_from === :pdelta ? _element_axial_force(element.forces) : nothing
     return _element_internal_forces(element, model.u[element.globalID], loads, resolution, N)
 end
@@ -222,6 +240,8 @@ solved loads: second-order results do not superpose, and the axial force that bu
 function ElementInternalForces(element::AbstractElement, model::Model,
                                loads::AbstractVector{<:AbstractLoad}; resolution = 20)
     _check_solved(model, "ElementInternalForces")
+    fl = _flagged_internal_forces(element, model, loads, resolution)
+    fl === nothing || return fl
     u_e = _fill_uglobal!(Vector{Float64}(undef, 12), element)
     model._reactions_from === :pdelta || return _element_internal_forces(element, u_e, loads, resolution)
     _check_solved_loads(element, model, loads)

@@ -90,6 +90,10 @@ println("Amplification factor: ", result.amplification)
   the first-order state the call starts from (a linear solve: `u`, reactions, element and
   node results, `_reactions_from = :linear`), so no reader takes an unconverged iterate.
   A diverging iteration usually means the loads are near buckling (`critical_load_factor`).
+- Throws `AsapAnalysisError` (kind `:recovery`, naming the member and its β) when the
+  first-order state has a near-rigid cluster that proposal 0107 re-solves (`model._recovery`;
+  register A-1086, a scheduled interim guard): second-order recovery at such a member is not
+  built. The model is left in its corrected first-order state.
 - Throws `AsapAnalysisError` (kind `:indefinite`, naming the DOF and node of the first
   non-positive pivot) when `S + K_G` is not positive definite at any iteration: the loads
   are at or beyond the first elastic buckling load, and no result is returned (A-82;
@@ -106,6 +110,9 @@ function solve_pdelta!(model::Model;
     
     # Initial linear solve (pure path; processes the model if needed)
     _first_order_state!(model, "solve_pdelta!")
+    # A near-rigid cluster solved at first order (0107 §6, A-1086, a scheduled interim guard):
+    # refused before any iterate, in its corrected first-order state.
+    _check_no_solved_cluster(model, "solve_pdelta!")
     
     isempty(model._freeDOFs) && return PDeltaResult(0, NaN)   # no free DOFs: no sway, ratio undefined
     
