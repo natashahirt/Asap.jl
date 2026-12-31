@@ -64,7 +64,7 @@ const ALLOWED = Dict{String, Tuple{Int, Int, String}}(
     # 0067 D14: the writer `solve!(Model)` is deleted; its target is the first-order state
     # `_first_order_state!(Model, String)` that solve_buckling! and solve_pdelta! start from
     # (the same operations; the history below is solve!'s).
-    "_first_order_state!(Model)"     => (16, 0, "0060 critic: 18→16, `_mark_taken!` folded into `_mark!`. Abstract model fields reached from process!: the ownership loop over the abstract element and load vectors (`_own_all!`, 3; proposal 0060 §2.5, allocation-free), the " *
+    "_first_order_state!(Model)"     => (17, 0, "A-32 (31 Dec 2026): 16→17, `populate_loads!` checks each load is the model's (`_check_model_load`, one dispatch per load over the abstract load vector, as `populate_load!`; allocation-free). 0060 critic: 18→16, `_mark_taken!` folded into `_mark!`. Abstract model fields reached from process!: the ownership loop over the abstract element and load vectors (`_own_all!`, 3; proposal 0060 §2.5, allocation-free), the " *
         "function barrier of the A-44 single-node-attachment check " *
         "(`_check_shell_attachment`, src/Model/analysis/processing_pipeline.jl; typed inside, own target), " *
         "abstract load vector (src/Model/preprocessing/load_assembly.jl; A-7 step 3 removed 2), " *
