@@ -203,18 +203,26 @@ object before anything is added ([`_check_basis_load`](@ref), register A-32): it
 indices would be another model's, read `@inbounds`.
 """
 function populate_loads!(model::Model)
-    for load in model.loads
+    _populate_loads!(model, model.loads)
+    (all(isfinite, model._P) && all(isfinite, model._Pf)) ||
+        _throw_nonfinite_load(model.loads, length(model._P), "populate_loads!")
+    model._load_generation += 1
+    return nothing
+end
+
+"""Check every load of `model` (`loads`, its `model.loads`), then assemble them into the zeroed
+`model._P` and `model._Pf`, in order. A function barrier: the field is
+`ModelVector{<:AbstractLoad}`, and a loop over it in `populate_loads!` boxed its iteration
+state, one allocation per load past the 512th."""
+function _populate_loads!(model::Model, loads::AbstractVector{<:AbstractLoad})
+    for load in loads
         _check_model_load(model, load)
     end
     fill!(model._P, 0.0)
     fill!(model._Pf, 0.0)
-
-    for load in model.loads
+    for load in loads
         populate_load!(model, load)
     end
-    (all(isfinite, model._P) && all(isfinite, model._Pf)) ||
-        _throw_nonfinite_load(model.loads, length(model._P), "populate_loads!")
-    model._load_generation += 1
     return nothing
 end
 

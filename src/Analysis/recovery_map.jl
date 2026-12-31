@@ -382,6 +382,7 @@ function recovery_map(model::Model, f::StiffnessFactor,
         _map_recovery(model, f, rows, basis)             # 0107 §5.1: rows of solved clusters
     nr = length(rows)
     I = Int[]; J = Int[]; V = Float64[]
+    sizehint!(I, 12nr); sizehint!(J, 12nr); sizehint!(V, 12nr)   # a member row has ≤ 12 entries
     C = zeros(nr, length(basis))
     St = nothing                                  # (Gᵀ S)ᵀ: column d is row d of Gᵀ S
     Sl = nothing                                  # (S + K_G)ᵀ: column d is row d of S + K_G
