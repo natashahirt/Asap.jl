@@ -2,6 +2,18 @@
 # (isequal on every array: +0.0 ≠ -0.0, the stored pattern included).
 using SparseArrays, Random, ForwardDiff   # ForwardDiff: the dual stiffness of _check_primal_K
 
+# Bytes allocated by a J₀ loop over an abstract-typed element vector, as in _buckling_J0.
+# A release with its own _on_release branch calls the kernel statically (0 bytes); one that
+# reaches the dynamic fallback boxes the closure (> 0 bytes).
+function _j0_loop(els::Vector{Asap.FrameElement}, N::Float64)
+    J = 0
+    for el in els
+        J += Asap._on_release(x -> Asap._element_J0(x, N), el)::Int
+    end
+    return J
+end
+_j0_loop_bytes(els) = (_j0_loop(els, -1.0e5); @allocated _j0_loop(els, -1.0e5))
+
 @testset "B6 speed pass: exact assembly" begin
     @testset "_sparse_scatter == sparse(I, J, V) and its scatter map" begin
         rng = Xoshiro(20261231)
@@ -86,22 +98,25 @@ using SparseArrays, Random, ForwardDiff   # ForwardDiff: the dual stiffness of _
     @testset "buckling loops: one static call per element, none allocating" begin
         sec = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-4, Iy = 5e-5, J = 2e-5, ρ = 7850.0)
         rels = (:fixedfixed, :fixedfree, :freefixed, :freefree, :joist, :fixedfree_torsion, :freefixed_torsion)
-        for rel in rels                                  # _on_release passes the element itself, typed
-            el = Element(Node([0.0, 0.0, 0.0], :fixed), Node([3.0, 4.0, 2.0], :free), sec; release = rel)
-            @test Asap._on_release(x -> x, el) === el
-            @test Asap._on_release(x -> typeof(x), el) === typeof(el)
-            @test isconcretetype(Base.promote_op(x -> Asap._on_release(y -> y.length, x), typeof(el)))
+        # every release has its own static branch: dropping or swapping one makes it allocate
+        for rel in rels
+            n1, n2 = Node([0.0, 0.0, 0.0], :fixed), Node([3.0, 4.0, 2.0], :free)
+            one = Asap.FrameElement[Element(n1, n2, sec; release = rel)]
+            process!(Model([n1, n2], one, Asap.AbstractLoad[NodeForce(n2, [0.0, 0.0, -1.0])]))
+            @test Asap._on_release(x -> x, one[1]) === one[1]
+            @test _j0_loop_bytes(one) == 0
         end
-        # a braced, gravity-loaded frame with one column per release type that keeps it stable
+        # a braced, gravity-loaded frame holding every release type
         base = [Node([4.0i, 0.0, 0.0], :fixed) for i in 0:3]
         top = [Node([4.0i, 0.0, 3.5], :free) for i in 0:3]
-        els = Asap.FrameElement[Element(base[1], top[1], sec), Element(base[2], top[2], sec),
+        els = Asap.FrameElement[Element(base[1], top[1], sec), Element(base[2], top[2], sec; release = :fixedfree),
                                 Element(base[3], top[3], sec; release = :fixedfree_torsion),
-                                Element(base[4], top[4], sec)]
+                                Element(base[4], top[4], sec; release = :freefixed)]
         for i in 1:3
             push!(els, Element(top[i], top[i + 1], sec; release = i == 2 ? :joist : :fixedfixed))
         end
         push!(els, Element(base[1], top[2], sec; release = :freefree))
+        push!(els, Element(base[3], top[4], sec; release = :freefixed_torsion))
         loads = Asap.AbstractLoad[NodeForce(n, [1.0e3, 0.0, -2.0e5]) for n in top]
         m = Model([base; top], els, loads)
         r = solve_buckling!(m; n = 2)
