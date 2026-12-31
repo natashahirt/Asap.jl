@@ -198,6 +198,11 @@ end
                 err = try recovery_map(m, f, [RecoveryRow(q, plain[1], 0, 0.5)], basis); nothing catch e; e end
                 @test err isa ArgumentError && occursin("Q5", err.msg)
             end
+            # :deflection rows too: no member N, so no exact P-Δ in-span field (critic S2).
+            for k in (2, 5)
+                err = try recovery_map(m, f, [RecoveryRow(:deflection, plain[1], k, 0.5)], basis); nothing catch e; e end
+                @test err isa ArgumentError && occursin("Q5", err.msg) && occursin("row 1 (:deflection)", err.msg)
+            end
             @test recovery_map(m, f, [RecoveryRow(:u, 3, 1, 0.0)], basis) isa Asap.RecoveryMap
         end
     end

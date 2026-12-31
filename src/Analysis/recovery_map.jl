@@ -284,10 +284,10 @@ factor `f` (docs/solve_plan.md §2.4):
   [`ShellCut`](@ref)s the rows' targets index.
 
 On a factor with a geometric stiffness the reaction rows use the matrix it solved,
-`S + K_G` (`r = (S + K_G)u − p`, from the factor's copy of `K_G`); displacement, deflection,
-spring and shell rows take it as they are. `:cut` and member force rows are refused on
+`S + K_G` (`r = (S + K_G)u − p`, from the factor's copy of `K_G`); displacement, spring and
+shell rows take it as they are. `:cut`, member force and `:deflection` rows are refused on
 every such factor (proposal 0062 Q5): a caller's `K_G` has first-order loads and no share
-per element. `:link_force` rows are refused there and with `geometric_stiffness` (below):
+per element (no member N, so no exact P-Δ in-span field; critic S2). `:link_force` rows are refused there and with `geometric_stiffness` (below):
 their second-order term is the chord term of
 [`unreduced_chord_geometric_stiffness`](@ref) at the slave (proposal 0096 §3.3). Second-order member forces come from `solve_pdelta!`'s state
 (`ElementInternalForces(element, model)`, register A-469).
@@ -715,9 +715,15 @@ end
 """On a factor with a geometric stiffness, `:cut` and member force rows are refused (0062
 Q5, user decision 17 Dec 2026): the one second-order state is `solve_pdelta!`'s, read through
 `ElementInternalForces` and the element forces; a factor's `K_G` is a caller's matrix with
-first-order loads and no share per element."""
+first-order loads and no share per element. `:deflection` rows likewise (critic S2, 31 Dec
+2026): with no member N the exact P-Δ in-span field cannot be built."""
 function _check_no_geometric_rows(rows::AbstractVector{RecoveryRow})
     for (r, row) in enumerate(rows)
+        row.quantity === :deflection && throw(ArgumentError(
+            "recovery_map: row $r (:deflection) on a factor with a geometric stiffness: the " *
+            "factor carries no member axial force N, so the exact P-Δ in-span field cannot be " *
+            "built (proposal 0062 Q5). Read second-order member deflections from solve_pdelta!'s " *
+            "state (ElementDisplacements(element, model))."))
         (row.quantity === :cut || row.quantity in _FORCE_ROWS) && throw(ArgumentError(
             "recovery_map: row $r ($(row.quantity)) on a factor with a geometric stiffness: " *
             ":cut and member force rows are not defined through a caller's K_G (proposal 0062 " *
