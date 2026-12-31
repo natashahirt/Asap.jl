@@ -59,7 +59,11 @@ if [ "$STEP" = submit ]; then
         RUN="${RUN:-$HOME/orcd/pool/asap-quality/recal-$SHA-$(date +%Y%m%d-%H%M%S)}"
     else
         : "${RUN:?set RUN to the run directory of the cal stage}"
-        DEP="--dependency=afterok:${3:?the calibrate job id}"
+        # a finished job ages out of slurmctld and afterok on it is refused ("Job dependency
+        # problem", 30 Dec 2026): depend only while the calibrate job has not completed
+        CALJOB="${3:?the calibrate job id}"
+        DEP=(--dependency=afterok:$CALJOB)
+        sacct -X -n -j "$CALJOB" -o State | grep -q COMPLETED && DEP=()
     fi
     mkdir -p "$RUN/logs" "$RUN/cal" "$RUN/fa" "$RUN/mut"
     sb() {  # sb <name> <sbatch args...>
@@ -77,12 +81,12 @@ if [ "$STEP" = submit ]; then
         echo "run $RUN (Asap $SHA)"; echo "setup $j0"; echo "cal $j1"; echo "calibrate $j2" ;;
     fa)
         j3=$(sb fa --array=0-$(( $(nblocks false_alarm) - 1 )) --cpus-per-task=1 --mem=4G --time=3:00:00 \
-                "$DEP" "$HERE/recalibrate.sh" fa)
+                ${DEP[@]+"${DEP[@]}"} "$HERE/recalibrate.sh" fa)
         j4=$(sb summary --cpus-per-task=1 --mem=8G --time=1:00:00 --dependency=afterany:$j3 "$HERE/recalibrate.sh" summary)
         echo "fa $j3"; echo "summary $j4" ;;
     hitrate)
         nt=$(( $(nmut) * $(seedval hit_rate sets) ))
-        j5=$(sb hprep --cpus-per-task=4 --mem=16G --time=2:00:00 "$DEP" "$HERE/recalibrate.sh" hprep)
+        j5=$(sb hprep --cpus-per-task=4 --mem=16G --time=2:00:00 ${DEP[@]+"${DEP[@]}"} "$HERE/recalibrate.sh" hprep)
         j6=$(sb hset --array=0-$((nt - 1)) --cpus-per-task=1 --mem=4G --time=6:00:00 \
                 --dependency=afterok:$j5 "$HERE/recalibrate.sh" hset)
         j7=$(sb htally --cpus-per-task=1 --mem=8G --time=1:00:00 --dependency=afterany:$j6 "$HERE/recalibrate.sh" htally)
