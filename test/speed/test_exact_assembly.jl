@@ -82,4 +82,36 @@ using SparseArrays, Random
         @test isequal(rm.R.colptr, R.colptr) && isequal(rm.R.rowval, R.rowval) &&
               isequal(rm.R.nzval, R.nzval)
     end
+
+    @testset "buckling loops: one static call per element, none allocating" begin
+        sec = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-4, Iy = 5e-5, J = 2e-5, ρ = 7850.0)
+        rels = (:fixedfixed, :fixedfree, :freefixed, :freefree, :joist, :fixedfree_torsion, :freefixed_torsion)
+        for rel in rels                                  # _on_release passes the element itself, typed
+            el = Element(Node([0.0, 0.0, 0.0], :fixed), Node([3.0, 4.0, 2.0], :free), sec; release = rel)
+            @test Asap._on_release(x -> x, el) === el
+            @test Asap._on_release(x -> typeof(x), el) === typeof(el)
+            @test isconcretetype(Base.promote_op(x -> Asap._on_release(y -> y.length, x), typeof(el)))
+        end
+        # a braced, gravity-loaded frame with one column per release type that keeps it stable
+        base = [Node([4.0i, 0.0, 0.0], :fixed) for i in 0:3]
+        top = [Node([4.0i, 0.0, 3.5], :free) for i in 0:3]
+        els = Asap.FrameElement[Element(base[1], top[1], sec), Element(base[2], top[2], sec),
+                                Element(base[3], top[3], sec; release = :fixedfree_torsion),
+                                Element(base[4], top[4], sec)]
+        for i in 1:3
+            push!(els, Element(top[i], top[i + 1], sec; release = i == 2 ? :joist : :fixedfixed))
+        end
+        push!(els, Element(base[1], top[2], sec; release = :freefree))
+        loads = Asap.AbstractLoad[NodeForce(n, [1.0e3, 0.0, -2.0e5]) for n in top]
+        m = Model([base; top], els, loads)
+        r = solve_buckling!(m; n = 2)
+        @test all(isfinite, r.load_factors) && r.load_factors[1] > 0
+        prob = Asap._BucklingProblem(m)
+        λ = 0.5 * r.load_factors[1]
+        Asap._buckling_J0(prob, λ); Asap._first_J0_jump(prob, 0.1λ, λ)
+        @test (@allocated Asap._buckling_J0(prob, λ)) == 0
+        @test (@allocated Asap._first_J0_jump(prob, 0.1λ, λ)) == 0
+        Asap._border_state(prob, λ)
+        @test (@allocated Asap._border_state(prob, λ)) <= 512      # its two output vectors only
+    end
 end
