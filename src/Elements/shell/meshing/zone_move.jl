@@ -312,8 +312,9 @@ size, say): the derivative of every quantity of the moved mesh is exact through 
 no remeshing, as long as the move is accepted (steps 2 and 3 pass, the connectivity holds).
 
 Returns the classification of step 3, for [`region_cut`](@ref). If step 2 or 3 fails,
-every node is put back where it was (bitwise) and the call throws, naming the zone (step 2)
-or the region (step 3): the caller remeshes (a restart point per A-131; graded rebuild
+every node is put back where it was (bitwise) and the call throws: step 2 checks every zone
+and throws `AsapAnalysisError(:zone_shape, …)` naming all the failing zones (A-1087), step 3
+an `ArgumentError` naming the region. The caller remeshes (a restart point per A-131; graded rebuild
 register A-192). The statics link (0037 D222, 2% per cut) is the
 caller's, after the solve, with the same remedy.
 
@@ -393,14 +394,23 @@ function move_zones!(model::Model, shells::AbstractVector{ShellTri3}, regions::V
             nd.position = (x[i], y[i], nd.position[3])
         end
     end
+    # Every zone is checked, so the caller learns every zone to rebuild in one call (A-1087).
+    failed = Symbol[]
+    worst = Vector{Vector{NTuple{3, Float64}}}()
+    lines = String[]
     for (z, _) in moves
         bad = [s for s in z._shells if !shell_shape_ok(s, min_angle)]
-        if !isempty(bad)
-            where_ = [nd.position for nd in argmin(_shell_min_angle, bad).nodes]
-            restore()
-            throw(ArgumentError("move_zones!: zone $(z.id): $(length(bad)) triangle(s) inverted or under " *
-                                "$(rad2deg(min_angle))°; the worst, now at $where_ m; nothing moved. Rebuild the zone"))
-        end
+        isempty(bad) && continue
+        where_ = [nd.position for nd in argmin(_shell_min_angle, bad).nodes]
+        push!(failed, z.id)
+        push!(worst, where_)
+        push!(lines, "move_zones!: zone $(z.id): $(length(bad)) triangle(s) inverted or under " *
+                     "$(rad2deg(min_angle))°; the worst, now at $where_ m; nothing moved. Rebuild the zone")
+    end
+    if !isempty(failed)
+        restore()
+        throw(AsapAnalysisError(:zone_shape, join(lines, "\n"),
+                                (zones = failed, worst = worst, min_angle = Float64(min_angle))))
     end
     tri = try
         region_triangles(shells, regions)

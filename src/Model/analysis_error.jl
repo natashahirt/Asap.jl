@@ -7,7 +7,7 @@
 # MenegrothAnalysis maps to a `CoreError` kind.
 
 """The kinds of [`AsapAnalysisError`](@ref)."""
-const ANALYSIS_ERROR_KINDS = (:mechanism, :indefinite, :equilibrium, :nonconvergence)
+const ANALYSIS_ERROR_KINDS = (:mechanism, :indefinite, :equilibrium, :nonconvergence, :zone_shape)
 
 """
     AsapAnalysisError(kind, message, data)
@@ -55,6 +55,12 @@ An analysis failure (Register A-13). `kind` is one of [`ANALYSIS_ERROR_KINDS`](@
   `:count_above` once the restarts are used up); `:backward_error`, `:orthonormality` (a pair fails its check);
   `:nonpositive` (a computed ω² ≤ 0 after a positive definite factor); `:inertia` (SPRAL
   SSIDS failed on the count's matrix: a nonzero flag, or a factor of rank below n).
+- `:zone_shape`: [`move_zones!`](@ref) step 2: a moved zone has a triangle inverted or with
+  an interior angle under `min_angle`, so the zone must be rebuilt (A-1087). Every zone is
+  checked and every node is put back (bitwise) before the throw. `data` is `(zones, worst,
+  min_angle)`: the ids (`Symbol`, `ZoneMap.id`) of the failing zones in the order of
+  `moves`, for each the positions (m) its worst triangle's nodes would have taken, and
+  `min_angle` (rad). `message` holds one line per failing zone.
 
 `message` is the full explanation shown by `showerror`.
 """

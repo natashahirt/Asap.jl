@@ -15,7 +15,8 @@ using Asap
     shsec = ShellSection(; t = 0.01, E = 200e9, ν = 0.3, ρ = 0.0)
 
     @testset "the analysis-error kinds and the abstract types the engine reads are exported (P4)" begin
-        @test ANALYSIS_ERROR_KINDS == (:mechanism, :indefinite, :equilibrium, :nonconvergence)
+        # :zone_shape added in Asap 1.3.0 (register A-1087, the engine's request: move_zones! step 2)
+        @test ANALYSIS_ERROR_KINDS == (:mechanism, :indefinite, :equilibrium, :nonconvergence, :zone_shape)
         @test all(n -> n in names(Asap), (:ANALYSIS_ERROR_KINDS, :FrameElement, :ElementLoad))
     end
 
