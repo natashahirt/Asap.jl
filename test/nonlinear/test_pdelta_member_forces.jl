@@ -277,6 +277,24 @@ end
               Asap.ElementDisplacements(el, m, Asap.AbstractLoad[ll]; resolution = 3).ulocal
     end
 
+    @testset "3e. post_process! refuses a P-Δ u (A-778)" begin
+        m, els = _a469_frame()
+        solve_pdelta!(m; tol = 1e-13, max_iter = 100)
+        f0 = [copy(el.forces) for el in els]; r0 = copy(m.reactions)
+        for t in (:all, :nodes, :elements, :none)
+            err = try Asap.post_process!(m; targets = t); nothing catch e; e end
+            @test err isa ArgumentError && occursin("A-778", err.msg)
+        end
+        # Nothing was written: the state is still the second-order one, and read as such.
+        @test m._reactions_from === :pdelta && m.reactions == r0 && all(els[i].forces == f0[i] for i in eachindex(els))
+        @test_throws ArgumentError assemble_geometric_stiffness(m; state = :first_order)
+        @test assemble_geometric_stiffness(m; state = :pdelta) isa AbstractMatrix
+        # A linear state is post-processed as before.
+        Asap._first_order_state!(m, "test")
+        Asap.post_process!(m)
+        @test m._reactions_from === :linear
+    end
+
     @testset "3c. one-pass K_G assembly = the entry-by-entry insertion (A-708)" begin
         # The insertion assembly the code used before A-708: the oracle.
         function insertion(n, contributions)

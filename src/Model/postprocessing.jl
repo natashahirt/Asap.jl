@@ -144,10 +144,14 @@ Post process a model from its displacements `model.u`.
 The model's rigid links enter the reactions only (`Gᵀ`, see [`reactions!`](@ref)). A
 second-order state is post-processed by
 `solve_pdelta!` itself (`_post_process_pdelta!`), with the K_G of the state in the
-reactions and the element forces (register A-469).
+reactions and the element forces (register A-469); `post_process!` refuses it
+(`ArgumentError`), since it would write first-order results of a P-Δ `u` and mark them
+`:linear` (register A-778).
 """
 function post_process!(model::Model; targets::Symbol = :all)
     _check_solved(model, "post_process!")
+    model._u_generation > 0 || throw(ArgumentError("post_process!: model.u is a solve_pdelta! " *
+        "state, already post-processed with its K_G; a first-order post-process would overwrite it (register A-778)."))
     if targets ∈ (:all, :nodes)
         reactions!(model)
         post_process_nodes!(model)
