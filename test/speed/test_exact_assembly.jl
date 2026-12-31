@@ -51,4 +51,35 @@ using SparseArrays, Random
             @test nnz(M) > 0
         end
     end
+
+    @testset "recovery_map force rows == the per-row unit-vector kernel" begin
+        sec = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-4, Iy = 5e-5, J = 2e-5, ρ = 7850.0)
+        n1 = Node([0.0, 0.0, 0.0], :fixed); n2 = Node([3.0, 4.0, 2.0], :free)
+        n3 = Node([6.0, 4.0, 2.0], :free); n4 = Node([6.0, 1.0, -1.0], :fixed)
+        n5 = Node([9.0, 5.0, 0.0], :fixed)
+        els = Asap.FrameElement[Element(n1, n2, sec), Element(n2, n3, sec; release = :fixedfree),
+                                Element(n4, n3, sec; release = :freefixed), Element(n2, n4, sec; release = :joist),
+                                Element(n3, n5, sec)]
+        m = Model([n1, n2, n3, n4, n5], els, Asap.AbstractLoad[NodeForce(n3, [1.0e3, -2.0e3, 5.0e2])])
+        process!(m)
+        f = factor_stiffness(m)
+        rows = RecoveryRow[]
+        for t in eachindex(els), ξ in (0.0, 0.3, -0.0, 1.0), q in (:P, :Mz, :Vy, :T, :My, :Vz)
+            push!(rows, RecoveryRow(q, t, 0, ξ == -0.0 ? 0.0 : ξ))
+        end
+        push!(rows, RecoveryRow(:Mz, 2, 0, 0.3), RecoveryRow(:deflection, 2, 5, 0.5),
+              RecoveryRow(:Vy, 2, 0, 0.3), RecoveryRow(:P, 1, 0, 0.3))   # runs broken and resumed
+        rm = recovery_map(m, f, rows, [m.loads])
+        sc = Asap._row_scratch()
+        I = Int[]; J = Int[]; V = Float64[]
+        for (r, row) in enumerate(rows), k in 1:12      # the kernel per row, as before the cache
+            el = els[row.target]
+            e = zeros(12); e[k] = 1.0
+            c = Asap._member_row(row, el, e, (), sc)
+            c == 0.0 || (push!(I, r); push!(J, el.globalID[k]); push!(V, c))
+        end
+        R = sparse(I, J, V, length(rows), m.nDOFs)[:, f._dofs]
+        @test isequal(rm.R.colptr, R.colptr) && isequal(rm.R.rowval, R.rowval) &&
+              isequal(rm.R.nzval, R.nzval)
+    end
 end

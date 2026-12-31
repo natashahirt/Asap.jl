@@ -529,9 +529,12 @@ function _check_row(model::Model, free::AbstractVector{<:Integer}, row::Recovery
 end
 
 """Scratch of [`recovery_map`](@ref), its own per call: the frame kernels' scratch, one
-station, a unit vector and the one-station kernel outputs."""
+station, a unit vector, the one-station kernel outputs, and the force kernel on the 12 unit
+vectors of the last (element, ξ) a force row was built at (`tab`, columns in `_FORCE_ROWS`
+order; `key` = (row target, ξ), target 0 before the first)."""
 _row_scratch() = (ws = _frame_scratch(), xs = [0.0], e = zeros(12), zero_u = zeros(12),
-                  fo = _forces_out(1), dout = _deflections_out(1))
+                  fo = _forces_out(1), dout = _deflections_out(1),
+                  tab = zeros(12, 6), key = Ref((0, 0.0)))
 
 """Row `d` of `Gᵀ S` (`S` without the shells for an `exclude_shells` factor, plus `Kg`: the
 factor's copy of `K_G` when it has one, the matrix it solved, or `recovery_map`'s
@@ -550,12 +553,36 @@ _factored_S(model::Model, f::StiffnessFactor) = f._exclude_shells ?
     _member_coefficients!(I, J, V, r, row, el, sc)
 
 R coefficients of member row `r`: the kernel on each unit vector `e_k` of `el`'s 12
-DOFs with no loads, pushed at `el.globalID[k]` (exact zeros are not stored).
+DOFs with no loads, pushed at `el.globalID[k]` (exact zeros are not stored). The force
+kernel gives all six force quantities at once, so a force row reads them from `sc.tab`,
+evaluated once per (element, ξ) run of rows (the same calls `_member_row` makes, so the
+same values); a deflection row evaluates its own.
 """
 function _member_coefficients!(I::Vector{Int}, J::Vector{Int}, V::Vector{Float64}, r::Int,
                                row::RecoveryRow, el::Element, sc)
     gid = el.globalID
     e = sc.e
+    qi = findfirst(==(row.quantity), _FORCE_ROWS)
+    if qi !== nothing
+        tab = sc.tab
+        key = (row.target, row.ξ)
+        if !isequal(sc.key[], key)                 # isequal: ξ = -0.0 is its own station
+            sc.xs[1] = row.ξ * el.length           # as `_member_row`
+            for k in 1:12
+                fill!(e, 0.0)
+                e[k] = 1.0
+                F = _internal_forces!(sc.fo, el, e, (), sc.xs, sc.ws)
+                tab[k, 1] = F.P[1]; tab[k, 2] = F.Vy[1]; tab[k, 3] = F.Vz[1]
+                tab[k, 4] = F.T[1]; tab[k, 5] = F.Mz[1]; tab[k, 6] = F.My[1]
+            end
+            sc.key[] = key
+        end
+        for k in 1:12
+            c = tab[k, qi]
+            c == 0.0 || (push!(I, r); push!(J, gid[k]); push!(V, c))
+        end
+        return nothing
+    end
     for k in 1:12
         fill!(e, 0.0)
         e[k] = 1.0
