@@ -1,7 +1,7 @@
 name: Tests
 
 # Every push and pull request runs the fast and guard tiers of the suite (ASAP_TEST_TIER,
-# test/runtests.jl). Fast (under 3 min at one thread) runs at one thread and at four; it holds the
+# test/runtests.jl), each at one thread and at four. Fast (under 3 min at one thread) holds the
 # units guard (test_no_bare_ustrip.jl) and the frozen surface and engine-surface tests. Guard holds
 # the checks too slow for fast: the frozen defaults, every file with a zero-allocation test (the
 # allocation gate) and thread determinism (A-12, which compares -t 1 and -t 4 bitwise in
@@ -41,8 +41,16 @@ env:
 
 jobs:
   test:
-    name: Test (fast tier)
+    # Fast and guard tiers at one thread and at four (register A-12: assembly, element
+    # processing and the scatter map are threaded; the slow tier runs at four in tests-slow.yml).
+    name: Test (${{ matrix.tier }} tier, ${{ matrix.threads }} thread(s))
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        tier: [fast, guard]
+        threads: [1, 4]
     steps:
       - uses: actions/checkout@v6
       - uses: julia-actions/setup-julia@v2
@@ -56,61 +64,17 @@ jobs:
           Pkg.instantiate()
       - name: Test
         env:
-          ASAP_TEST_TIER: fast
+          ASAP_TEST_TIER: ${{ matrix.tier }}
+          THREADS: ${{ matrix.threads }}
         shell: julia --color=yes --project=. {0}
         run: |
           using Pkg
-          Pkg.test()
-
-  threads:
-    # Register A-12: the fast tier at four Julia threads (assembly, element processing and
-    # the scatter map are threaded; the slow tier runs at four in tests-slow.yml).
-    name: Test (fast tier, 4 threads)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: julia-actions/setup-julia@v2
-        with:
-          version: '1.12'
-      - uses: julia-actions/cache@v2
-      - name: Resolve
-        shell: julia --color=yes --project=. {0}
-        run: |
-          using Pkg
-          Pkg.instantiate()
-      - name: Test at -t 4
-        env:
-          ASAP_TEST_TIER: fast
-        shell: julia --color=yes --project=. {0}
-        run: |
-          using Pkg
-          Pkg.test(; julia_args = `--threads=4`)
-
-  guard:
-    name: Test (guard tier)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: julia-actions/setup-julia@v2
-        with:
-          version: '1.12'
-      - uses: julia-actions/cache@v2
-      - name: Resolve
-        shell: julia --color=yes --project=. {0}
-        run: |
-          using Pkg
-          Pkg.instantiate()
-      - name: Test
-        env:
-          ASAP_TEST_TIER: guard
-        shell: julia --color=yes --project=. {0}
-        run: |
-          using Pkg
-          Pkg.test()
+          Pkg.test(; julia_args = `--threads=$(ENV["THREADS"])`)
 
   core-only:
     name: Core without Unitful or ForwardDiff
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
       - uses: julia-actions/setup-julia@v2
@@ -128,6 +92,7 @@ jobs:
   type-stability:
     name: Type stability (JET)
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
       - uses: julia-actions/setup-julia@v2
@@ -149,6 +114,7 @@ jobs:
     # change of results fails here until it is named (snapshot/README.md).
     name: Snapshot (bitwise against the base)
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v6
         with:
@@ -171,10 +137,15 @@ jobs:
           PUSH_BEFORE: ${{ github.event.before }}
           INPUT_BASE: ${{ github.event.inputs.snapshot_base }}
         run: |
+          TAG="$(git describe --tags --abbrev=0 HEAD^)"
           case "$EVENT" in
             pull_request) BASE="$PR_BASE" ;;
             push) BASE="$PUSH_BEFORE" ;;
-            *) BASE="${INPUT_BASE:-$(git describe --tags --abbrev=0 HEAD^)}" ;;
+            *) BASE="${INPUT_BASE:-$TAG}" ;;
           esac
+          if [ "$EVENT" = push ] && ! git cat-file -e "${BASE:-0}^{commit}" 2>/dev/null; then
+            echo "snapshot base: the commit before the push ('$BASE') is not in the history (a force-push or a new branch); using the latest tag $TAG instead"
+            BASE="$TAG"
+          fi
           echo "snapshot base: $BASE"
           SNAP_ENV="$PWD/snapenv" SNAP_THREADS=4 JULIA="$(which julia)" snapshot/run.sh "$BASE"
