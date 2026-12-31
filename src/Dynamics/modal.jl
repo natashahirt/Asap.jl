@@ -58,7 +58,26 @@ elements, then shell elements).
 """
 function assemble_mass_matrix(model::Model;
                               type::MassMatrixType = MASS_CONSISTENT)
-    return assemble_mass_matrix!(spzeros(Float64, model.nDOFs, model.nDOFs), model; type=type)
+    model._processed || throw(ArgumentError(
+        "assemble_mass_matrix!: the model was never processed; call process!(model) first."))
+    _check_synced(model._log, _VALUES, "assemble_mass_matrix")   # 0060 §2.7
+    # Coordinate lists, then one `sparse`: bitwise `assemble_mass_matrix!` into `spzeros`
+    # (the `+=` order kept, zeros skipped; see `_push_element_Kg!`), without the sparse
+    # insertion per entry.
+    I, J, V = _kg_contributions(144 * length(model.frame_elements) + 324 * length(model.shell_elements))
+    _push_masses!(I, J, V, model.frame_elements, type)
+    _push_masses!(I, J, V, model.shell_elements, type)
+    return sparse(I, J, V, model.nDOFs, model.nDOFs)
+end
+
+"""Each element's `global_mass` pushed into the triplets (function barrier: one loop per
+element type)."""
+function _push_masses!(I::Vector{Int}, J::Vector{Int}, V::Vector{Float64},
+                       elements::AbstractVector{E}, type::MassMatrixType) where {E}
+    for element in elements
+        _push_element_Kg!(I, J, V, element.globalID, global_mass(element; type = type))
+    end
+    return nothing
 end
 
 function assemble_mass_matrix!(M::Union{SparseMatrixCSC{Float64}, Matrix{Float64}},

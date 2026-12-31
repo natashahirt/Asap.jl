@@ -24,4 +24,31 @@ using SparseArrays, Random
         @test_throws ArgumentError Asap._sparse_scatter([4], [1], [1.0], 3)
         @test_throws ArgumentError Asap._sparse_scatter([1], [0], [1.0], 3)
     end
+
+    @testset "assemble_mass_matrix == assemble_mass_matrix!(spzeros) (frames and shells)" begin
+        sec = ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 2400.0)
+        corners = [Node([x, y, 0.0], :pinned) for (x, y) in ((0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0))]
+        shells = Shell(corners, sec; target_edge_length = 0.7, edge_support_type = :pinned,
+                       interior_nodes = [Node([2.0, 1.5, 0.0], :free)])
+        nodes = Asap.get_nodes(shells)
+        mid = only(filter(nd -> nd.position[1] == 2.0 && nd.position[2] == 1.5, nodes))
+        base = Node([2.0, 1.5, -3.0], :fixed)
+        tip = Node([2.0, 4.5, 1.0], :free)              # an inclined, released member too
+        colsec = Section(; A = 0.09, E = 30e9, G = 12.5e9, Iz = 6.75e-4, Iy = 6.75e-4, J = 1.1e-3, ρ = 2400.0)
+        els = Asap.FrameElement[Element(base, mid, colsec), Element(mid, tip, colsec; release = :fixedfree)]
+        m = Model([nodes; base; tip], els, shells, Asap.AbstractLoad[NodeForce(tip, [0.0, 0.0, -1.0e3])])
+        process!(m)
+        for t in instances(Asap.MassMatrixType)
+            ref = try
+                Asap.assemble_mass_matrix!(spzeros(m.nDOFs, m.nDOFs), m; type = t)
+            catch err
+                @test_throws typeof(err) assemble_mass_matrix(m; type = t)
+                continue
+            end
+            M = assemble_mass_matrix(m; type = t)
+            @test isequal(M.colptr, ref.colptr) && isequal(M.rowval, ref.rowval) &&
+                  isequal(M.nzval, ref.nzval)
+            @test nnz(M) > 0
+        end
+    end
 end
