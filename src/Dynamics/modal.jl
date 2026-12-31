@@ -58,6 +58,7 @@ elements, then shell elements).
 """
 function assemble_mass_matrix(model::Model;
                               type::MassMatrixType = MASS_CONSISTENT)
+    # The bang form's refusal text, which this call has always given (a test pins it).
     model._processed || throw(ArgumentError(
         "assemble_mass_matrix!: the model was never processed; call process!(model) first."))
     _check_synced(model._log, _VALUES, "assemble_mass_matrix")   # 0060 §2.7

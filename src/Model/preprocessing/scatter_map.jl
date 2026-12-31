@@ -65,10 +65,13 @@ function _sparse_scatter(I::Vector{Int64}, J::Vector{Int64}, V::Vector{Float64},
         colptr[j + 1] += colptr[j]
     end
     rowval = Vector{Int}(undef, colptr[n + 1] - 1)
+    nzval = Vector{Float64}(undef, length(rowval))
     fill!(last, 0)
     slot = zeros(Int, n)                         # the slot of (last[j], j)
     copyto!(next, 1, colptr, 1, n)
     idx = Vector{Int}(undef, N)
+    # All triplets of a slot share its row, so they meet here in input order: the first
+    # stores its value, the rest add theirs (sparse's sum order).
     @inbounds for i in 1:n, q in rptr[i]:(rptr[i + 1] - 1)
         p = byrow[q]
         j = J[p]
@@ -76,20 +79,12 @@ function _sparse_scatter(I::Vector{Int64}, J::Vector{Int64}, V::Vector{Float64},
             last[j] = i
             slot[j] = next[j]
             rowval[next[j]] = i
+            nzval[next[j]] = V[p]
             next[j] += 1
+        else
+            nzval[slot[j]] += V[p]
         end
         idx[p] = slot[j]
-    end
-    nzval = Vector{Float64}(undef, length(rowval))
-    filled = falses(length(rowval))
-    @inbounds for p in 1:N                       # input order: sparse's sum order
-        k = idx[p]
-        if filled[k]
-            nzval[k] += V[p]
-        else
-            nzval[k] = V[p]
-            filled[k] = true
-        end
     end
     return SparseMatrixCSC(n, n, colptr, rowval, nzval), idx
 end

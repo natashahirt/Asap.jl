@@ -531,7 +531,8 @@ end
 """Scratch of [`recovery_map`](@ref), its own per call: the frame kernels' scratch, one
 station, a unit vector, the one-station kernel outputs, and the force kernel on the 12 unit
 vectors of the last (element, ξ) a force row was built at (`tab`, columns in `_FORCE_ROWS`
-order; `key` = (row target, ξ), target 0 before the first)."""
+order; `key` = (row target, ξ), target 0 before the first). The key does not name the model:
+the scratch must not outlive one `recovery_map` call."""
 _row_scratch() = (ws = _frame_scratch(), xs = [0.0], e = zeros(12), zero_u = zeros(12),
                   fo = _forces_out(1), dout = _deflections_out(1),
                   tab = zeros(12, 6), key = Ref((0, 0.0)))
@@ -566,7 +567,7 @@ function _member_coefficients!(I::Vector{Int}, J::Vector{Int}, V::Vector{Float64
     if qi !== nothing
         tab = sc.tab
         key = (row.target, row.ξ)
-        if !isequal(sc.key[], key)                 # isequal: ξ = -0.0 is its own station
+        if !isequal(sc.key[], key)                 # the same (element, station) as the last row
             sc.xs[1] = row.ξ * el.length           # as `_member_row`
             for k in 1:12
                 fill!(e, 0.0)

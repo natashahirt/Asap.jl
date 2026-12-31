@@ -65,7 +65,7 @@ using SparseArrays, Random, ForwardDiff   # ForwardDiff: the dual stiffness of _
         f = factor_stiffness(m)
         rows = RecoveryRow[]
         for t in eachindex(els), ξ in (0.0, 0.3, -0.0, 1.0), q in (:P, :Mz, :Vy, :T, :My, :Vz)
-            push!(rows, RecoveryRow(q, t, 0, ξ == -0.0 ? 0.0 : ξ))
+            push!(rows, RecoveryRow(q, t, 0, ξ))           # ξ = -0.0 is a station of its own key
         end
         push!(rows, RecoveryRow(:Mz, 2, 0, 0.3), RecoveryRow(:deflection, 2, 5, 0.5),
               RecoveryRow(:Vy, 2, 0, 0.3), RecoveryRow(:P, 1, 0, 0.3))   # runs broken and resumed
