@@ -24,21 +24,34 @@ julia --project=benchmark -e 'using Pkg; Pkg.instantiate()'         # once, in e
 julia --project=benchmark benchmark/compare.jl --base=<base Asap tree> [--rounds=N]
 ```
 
+**The base is the judge.** The gate's configuration, `benchmark/gate.toml` (tolerance,
+re-runs, rounds, allocation jitter), and its benchmark list are the base's, never the judged
+commit's: a change to either takes effect for the merges after it. (A base older than
+`gate.toml` uses the judged tree's, and the log says so loudly.) The menegroth gate pins the
+base's benchmark environment to the judged tree's Manifest, so only Asap differs between the
+sides; any shared dependency that still differs is printed.
+
 Each tree's own `benchmark/benchmarks.jl` is loaded in a worker of its own (`-t 1`, its
 own `benchmark/` environment). Each benchmark is tuned on this tree and the base gets the
-same evals. Then, over `ROUNDS` (15) rounds, every benchmark runs for 0.25 s on each side,
+same evals. Then, over `rounds` (15) rounds, every benchmark runs for 0.25 s on each side,
 and the side that goes first alternates. Each side keeps its minimum time and its smallest
 allocation count. The gate fails, naming each benchmark, when
 
 - `min(this) / min(base)` is above **1.10**, and stays above it on two fresh paired
-  measurements of that benchmark (each `ROUNDS` rounds), or
+  measurements of that benchmark (each `rounds` rounds), or
 - the **allocation count** grew beyond the benchmark's measured run-to-run jitter
-  (`ALLOC_JITTER`; 0 for most benchmarks).
+  (`alloc_jitter`; 0 for most benchmarks), or
+- a base benchmark is **missing or throws** in this tree, unless this tree's `gate.toml`
+  names it in `removed` (a visible, reviewed removal; empty the list in the next commit).
 
-Allocated bytes are printed (as a ratio) but not gated. A benchmark that is in only one
-tree, or that throws on the base, is listed and not gated; one that throws on this tree
-fails. Both sides share the machine at the same time, so the gate needs neither a quiet
+Allocated bytes are printed (as a ratio) but not gated. Benchmarks new in this tree, removed
+by it, or throwing on the base are not gated; the log says "N benchmarks not gated: …" and
+lists each. Both sides share the machine at the same time, so the gate needs neither a quiet
 nor a reserved machine.
+
+The gate compares each merge only with its base, so a slowdown under 10 % per merge can add
+up across merges; the absolute record (the speed ledger and this history) is the backstop
+for that creep.
 
 ## The benchmark history: `baseline.json`
 
@@ -89,7 +102,7 @@ sessions' Julia jobs held the load average at 35-75, far noisier than a cluster 
   `strip_split_tangent(20x20 floor)`) also stayed above it through both re-runs; at 10 %,
   none did.
 
-So the tolerance is 10 %, with two confirming re-runs. Both tests should be repeated on the
+So the tolerance (`gate.toml`) is 10 %, with two confirming re-runs. Both tests should be repeated on the
 cluster's bench step, whose node is shared but far less loaded; if its A/A spread is a few
 per cent, the tolerance can come down.
 
@@ -171,7 +184,7 @@ notes still describe the suite:
 - **Allocations.** The counts were identical in all 8 runs for 20 of 21
   benchmarks, so any growth fails. The paired runs added `eigen/modal_analysis(10, 8k)`
   (35 463-35 602 over four processes) and `eigen/solve_buckling!(6, 8k)` (see the eigen
-  group) to `ALLOC_JITTER`. `displacement_tangent(10)` varies between runs
+  group) to `gate.toml`'s `alloc_jitter`. `displacement_tangent(10)` varies between runs
   (by up to 6 in the first baseline, 397 091-397 097; by 2 at A-7 step 6, 339 949-339 951;
   an object-identity-dependent hash table in the seed handling is the likely cause),
   so it may grow by 6 before failing.

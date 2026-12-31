@@ -7,16 +7,19 @@
 #   julia --project=benchmark benchmark/compare.jl --merge-baseline run*.json
 #       the benchmark history (baseline.json), recorded on the reserved node type only; never a gate
 #
-# Paired gate. Both trees' suites (each tree's own benchmark/benchmarks.jl, in its own
+# Paired gate. Its configuration (tolerance, re-runs, rounds, allocation jitter) is the BASE
+# tree's benchmark/gate.toml, and its benchmark list is the base's: the commit being judged
+# does not set its own judge. Both trees' suites (each tree's own benchmark/benchmarks.jl, in its own
 # benchmark/ environment, instantiated beforehand) are loaded in two worker processes
 # (`-t 1`). Each benchmark is tuned once on this tree and the base gets the same evals; then,
-# in each of ROUNDS rounds, every benchmark runs SECONDS_PER_RUN on each side, the side that
+# in each of `rounds` rounds, every benchmark runs `seconds_per_run` on each side, the side that
 # goes first alternating. Each side keeps its minimum time and allocation count per benchmark.
-# Fails, naming each benchmark, when min(this)/min(base) exceeds 1 + TIME_TOLERANCE and stays
-# above it through CONFIRM_RERUNS fresh paired measurements of that benchmark, or its
-# allocation count grew beyond its measured jitter (ALLOC_JITTER; 0 unless listed). Allocated
-# bytes are printed, not gated. Benchmarks in only one tree, or that throw on the base, are
-# listed, not gated; one that throws on this tree fails. Both sides run on the same machine at
+# Fails, naming each benchmark, when min(this)/min(base) exceeds 1 + time_tolerance and stays
+# above it through `confirm_reruns` fresh paired measurements of that benchmark, or its
+# allocation count grew beyond its measured jitter (alloc_jitter; 0 unless listed), or a base
+# benchmark is missing or throws in this tree and this tree's gate.toml does not name it in
+# `removed`. Allocated bytes are printed, not gated. Benchmarks new in this tree, removed by it,
+# or throwing on the base are not gated, and listed as such. Both sides run on the same machine at
 # the same time, so the gate reads no stored baseline and needs no particular CPU.
 #
 # History. One worker on this tree; each benchmark tuned, then run for RECORD_SECONDS: its
@@ -25,25 +28,10 @@
 # median over runs from separate processes. See README.md.
 
 using BenchmarkTools, JSON, LinearAlgebra
+import TOML
 
-const TIME_TOLERANCE = 0.10   # README.md, "Noise and the threshold"
-const ROUNDS = 15
-const CONFIRM_RERUNS = 2      # a time failure must repeat on every re-run
-const SECONDS_PER_RUN = 0.25  # per benchmark, side and round; at least one sample
 const RECORD_SECONDS = 3.0    # history: per benchmark, one run
 const BASELINE = joinpath(@__DIR__, "baseline.json")
-# Allocation counts that vary between identical runs (README.md): the largest
-# run-to-run range seen, which growth must exceed to fail.
-const ALLOC_JITTER = Dict("derivatives/displacement_tangent(10)" => 6,
-                          "modal/modal_tangent(1:3, 5)" => 8,
-                          "mesh/Shell(U-8 floor)" => 3,                          # 1522245–1522248 on identical code (B2 merge, 15 Dec 2026)
-                          "mesh/Shell(U-8 floor, strips + region sizes)" => 4,   # 1674101–1674105 on identical code
-                          "nonlinear/buckling_tangent(1, 5)" => 4,
-                          "nonlinear/pdelta_tangent(5)" => 2,
-                          "eigen/modal_analysis(10, 8k)" => 139,         # 35463–35602 over 4 processes, paired runs on the Mac (31 Dec 2026)
-                          "eigen/solve_buckling!(6, 8k)" => 3,           # 6455963–6455966 (README, eigen group)
-                          "eigen/critical_load_factor(8k)" => 3,         # 504661–504664 over 5 processes (0066 T12); 1466005 with 2b and the SSIDS scaling
-                          "eigen/solve_buckling!(σ, 6, 49k)" => 45)      # 377781–377826 over 5 processes
 
 # ---- worker: `compare.jl --worker <tree>`, run by the driver in <tree>'s environment ----
 # Line protocol, tab-separated: the worker announces its benchmark names, then answers
@@ -107,12 +95,12 @@ end
 """Paired measurement: `rounds` rounds over `names`, each benchmark run once per side per
 round, the side going first alternating. Returns name => (min time, min allocs, min bytes)
 per side (1 base, 2 this tree)."""
-function measure(workers, names, rounds; progress = false)
+function measure(workers, names, rounds, seconds; progress = false)
     best = Dict(n => [(Inf, typemax(Int), typemax(Int)) for _ in 1:2] for n in names)
     t0 = time()
     for r in 1:rounds
         for (i, n) in enumerate(names), s in (isodd(r + i) ? (1, 2) : (2, 1))
-            res = ask(workers[s], "run\t$n\t$SECONDS_PER_RUN")
+            res = ask(workers[s], "run\t$n\t$seconds")
             res[1] == "err" && error("compare.jl: $n threw on the $(("base", "this tree")[s]) after its warm-up: $(res[2])")
             _, t, a, m = res
             b = best[n][s]
@@ -167,6 +155,34 @@ function merge_baseline(files)
     return 0
 end
 
+"""The judge: the base tree's gate.toml (this tree's, loudly, only if the base predates it), and
+the `removed` list of this tree's."""
+function gate_config(base, here)
+    f = joinpath(base, "benchmark", "gate.toml")
+    if !isfile(f)
+        println("!!!! the base has no benchmark/gate.toml (it predates the paired gate): this gate uses ",
+                "THIS tree's configuration !!!!")
+        f = joinpath(here, "benchmark", "gate.toml")
+    end
+    c = TOML.parsefile(f)
+    mine = joinpath(here, "benchmark", "gate.toml")
+    removed = isfile(mine) ? String.(get(TOML.parsefile(mine), "removed", String[])) : String[]
+    return (; tol = Float64(c["time_tolerance"]), reruns = Int(c["confirm_reruns"]), rounds = Int(c["rounds"]),
+            seconds = Float64(c["seconds_per_run"]), jitter = Dict{String, Int}(c["alloc_jitter"]), removed, file = f)
+end
+
+"""Shared dependencies whose versions differ between the two benchmark environments (Asap
+aside), from their Manifests: the base's is pinned to this tree's, so any left is Asap's own."""
+function dependency_diff(base, here)
+    versions(t) = (f = joinpath(t, "benchmark", "Manifest.toml");
+                   isfile(f) ? Dict(k => get(v[1], "version", "path " * get(v[1], "path", "?"))
+                                    for (k, v) in TOML.parsefile(f)["deps"]) : nothing)
+    b, h = versions(base), versions(here)
+    (b === nothing || h === nothing) && return ["no Manifest.toml on one side: dependency versions not compared"]
+    return ["$k $(b[k]) (base) vs $(h[k]) (this)" for k in sort(collect(intersect(keys(b), keys(h))))
+            if k != "Asap" && b[k] != h[k]]
+end
+
 function main(args)
     opt(key, default) = (i = findfirst(startswith("--$key="), args); i === nothing ? default : split(args[i], "="; limit = 2)[2])
     !isempty(args) && args[1] == "--merge-baseline" && return merge_baseline(args[2:end])
@@ -174,24 +190,35 @@ function main(args)
         return record(opt("out", nothing), "--save-baseline" in args)
     base = opt("base", nothing)
     base === nothing && error("compare.jl: give the base Asap tree (--base=<path>), or record (--save-baseline, --out=, --merge-baseline)")
-    rounds = parse(Int, opt("rounds", string(ROUNDS)))
     here = dirname(@__DIR__)
-    println("base ", abspath(base), "\nthis ", here, "\n", rounds, " rounds, ", SECONDS_PER_RUN,
+    cfg = gate_config(base, here)
+    rounds = parse(Int, opt("rounds", string(cfg.rounds)))
+    println("base ", abspath(base), "\nthis ", here, "\nconfiguration ", cfg.file, ": tolerance ",
+            round(100cfg.tol; digits = 1), " %, ", cfg.reruns, " re-runs, ", rounds, " rounds, ", cfg.seconds,
             " s per benchmark, side and round; CPU ", Sys.cpu_info()[1].model, ", Julia ", VERSION)
+    foreach(d -> println("dependency versions differ between the sides: ", d), dependency_diff(base, here))
     workers = (start_worker(base), start_worker(here))
     names = [Set(ask(w, nothing)[2:end]) for w in workers]
-    # The same evals on both sides, tuned on this tree. A benchmark that throws on this tree
-    # fails the gate; one that throws only on the base is listed and not gated.
-    failures, broken_base = String[], String[]
-    common = String[]
-    for n in sort(collect(intersect(names...)))
+    # The base's list is gated. The same evals on both sides, tuned on this tree.
+    failures, notgated, common = String[], String[], String[]
+    for n in sort(collect(names[1]))
+        if n ∉ names[2]
+            n in cfg.removed ? push!(notgated, "$n: removed by this tree (gate.toml `removed`)") :
+                push!(failures, "$n: in the base, missing in this tree (name it in gate.toml `removed` to remove it)")
+            continue
+        end
         r = ask(workers[2], "tune\t$n")
-        r[1] == "err" && (push!(failures, "$n: throws: $(r[2])"); continue)
+        if r[1] == "err"
+            n in cfg.removed ? push!(notgated, "$n: throws in this tree, named in gate.toml `removed`") :
+                push!(failures, "$n: throws: $(r[2])")
+            continue
+        end
         r = ask(workers[1], "evals\t$n\t$(r[2])")
-        r[1] == "err" && (push!(broken_base, "$n: $(r[2])"); continue)
+        r[1] == "err" && (push!(notgated, "$n: throws on the base: $(r[2])"); continue)
         push!(common, n)
     end
-    best = measure(workers, common, rounds; progress = true)
+    foreach(n -> push!(notgated, "$n: new in this tree"), sort(collect(setdiff(names[2], names[1]))))
+    best = measure(workers, common, rounds, cfg.seconds; progress = true)
 
     println()
     println(rpad("benchmark", 48), lpad("base", 12), lpad("this", 12), lpad("ratio", 8),
@@ -202,25 +229,24 @@ function main(args)
         println(rpad(n, 48), lpad(BenchmarkTools.prettytime(tb), 12), lpad(BenchmarkTools.prettytime(tc), 12),
                 lpad(string(round(ratio; digits = 3)), 8), lpad("$ab→$ac", 22),
                 lpad(string(round(mc / max(mb, 1); digits = 3)), 13))
-        if ratio > 1 + TIME_TOLERANCE
+        if ratio > 1 + cfg.tol
             ratios = [ratio]
-            for _ in 1:CONFIRM_RERUNS
-                (tb2, _, _), (tc2, _, _) = measure(workers, [n], rounds)[n]
+            for _ in 1:cfg.reruns
+                (tb2, _, _), (tc2, _, _) = measure(workers, [n], rounds, cfg.seconds)[n]
                 push!(ratios, tc2 / tb2)
-                last(ratios) <= 1 + TIME_TOLERANCE && break
+                last(ratios) <= 1 + cfg.tol && break
             end
             println("    re-runs: ", join(round.(ratios; digits = 3), ", "))
-            all(>(1 + TIME_TOLERANCE), ratios) &&
+            all(>(1 + cfg.tol), ratios) &&
                 push!(failures, "$n: minimum time above base by " *
                                 join(string.(round.(100 .* (ratios .- 1); digits = 1)), " %, ") *
-                                " % on $(length(ratios)) paired runs (tolerance $(round(100TIME_TOLERANCE; digits = 1)) %)")
+                                " % on $(length(ratios)) paired runs (tolerance $(round(100cfg.tol; digits = 1)) %)")
         end
-        ac > ab + get(ALLOC_JITTER, n, 0) && push!(failures, "$n: allocations grew $ab → $ac")
+        ac > ab + get(cfg.jitter, n, 0) && push!(failures, "$n: allocations grew $ab → $ac")
     end
     foreach(close, workers)
-    foreach(n -> println("not gated, only in this tree: ", n), sort(collect(setdiff(names[2], names[1]))))
-    foreach(n -> println("not gated, only in the base: ", n), sort(collect(setdiff(names[1], names[2]))))
-    foreach(n -> println("not gated, throws on the base: ", n), broken_base)
+    isempty(notgated) || println("\n", length(notgated), " benchmarks not gated: ", join(first.(split.(notgated, ": ")), "; "))
+    foreach(n -> println("not gated: ", n), notgated)
     if isempty(failures)
         println("\nspeed gate passed (", length(common), " benchmarks, ", rounds, " rounds)")
         return 0
