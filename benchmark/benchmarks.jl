@@ -1,7 +1,6 @@
 # Asap speed benchmarks: the hot paths at representative sizes.
 #
-# Defines `SUITE::BenchmarkGroup` (the BenchmarkTools / PkgBenchmark convention) and
-# `run_suite()`, which tunes and runs it and returns one record per benchmark.
+# Defines `SUITE::BenchmarkGroup` (the BenchmarkTools / PkgBenchmark convention).
 # Everything is deterministic: the models are fixed grids and every random choice
 # uses `RNG_SEED`. Run through `compare.jl` (see README.md), never in GitHub CI.
 
@@ -115,14 +114,14 @@ let
     F = load_vector(fm)[fm._freeDOFs]
     g = SUITE["frame"] = BenchmarkGroup()
     g["process!"] = @benchmarkable process!($fm)
-    # since D14 the first-order state; the key is kept for baseline.json
+    # since D14 the first-order state; the key keeps its name
     g["solve!(reprocess)"] = @benchmarkable (process!($fm); Asap._first_order_state!($fm, "bench"))
-    # The operation the deleted `factorize!` timed (A-8 piece 1c): refill an existing
-    # factor of the free-DOF stiffness afresh, a full Cholesky with no symbolic reuse
-    # (`_refactor!(f, model, nothing, false)`, as `factorize!` did on its slot). The key
-    # keeps its name for the baseline.
+    # The numeric refactor of an existing factor of the free-DOF stiffness on its stored
+    # symbolic analysis (`refactor!`). Until 1711cfc this key timed a full Cholesky with no
+    # symbolic reuse (`_refactor!(f, model, nothing, false)`), a method A-50 step 3 (08542f9)
+    # deleted, so the suite stopped there; the key keeps its name.
     ff = factor_stiffness(fm)
-    g["factorize!"] = @benchmarkable Asap._refactor!($ff, $fm, nothing, false)
+    g["factorize!"] = @benchmarkable refactor!($ff, $fm)
     g["backsub"] = @benchmarkable f._F \ $F setup = (f = factor_stiffness($fm))
     # A-8 piece 3: the recovery map on the model's loads, the start forces of every element
     # and every reaction (24102 rows): build R and C, then D = R·U + C. The factor is
@@ -160,7 +159,7 @@ let
     s = SUITE["shell"] = BenchmarkGroup()
     s["process!"] = @benchmarkable process!($sm)
     sf = factor_stiffness(sm)
-    s["factorize!"] = @benchmarkable Asap._refactor!($sf, $sm, nothing, false)   # as frame
+    s["factorize!"] = @benchmarkable refactor!($sf, $sm)   # as frame
     s["backsub"] = @benchmarkable f._F \ $Fs setup = (f = factor_stiffness($sm))
     # A-8 pieces 4–5: shell rows of the recovery map on a floor of nova e6c6 size (the
     # e6c6 story-shell floors have 6423–16162 triangles): every resultant of every
@@ -333,22 +332,4 @@ let
     e["modal_analysis(10, 52k)"] = @benchmarkable modal_analysis($el; n_modes = 10)
     ep = shell_plate(90); process!(ep)
     e["solve_buckling!(σ, 6, 49k)"] = @benchmarkable solve_buckling!($ep, [-1e5, -4e4, 0.0]; n = 6)
-end
-
-"""Tune and run `SUITE`; return `name => (; median_ns, min_ns, allocs, memory_bytes, samples)`
-with `name` the path joined by `/`."""
-function run_suite(; seconds = 3.0, verbose = false)
-    out = Dict{String, NamedTuple}()
-    for (path, b) in BenchmarkTools.leaves(SUITE)
-        b.params.seconds = seconds
-        tune!(b)
-        t = run(b)
-        m = median(t)
-        name = join(path, "/")
-        out[name] = (; median_ns = time(m), min_ns = time(minimum(t)), allocs = allocs(m), memory_bytes = memory(m),
-                     samples = length(t.times))
-        verbose && println(rpad(name, 42), BenchmarkTools.prettytime(time(m)),
-                           "  allocs=", allocs(m), "  mem=", BenchmarkTools.prettymemory(memory(m)))
-    end
-    return out
 end
