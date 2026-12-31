@@ -235,7 +235,7 @@ end
         @test H.Mz != ElementInternalForces(e2, m2; resolution = 7).Mz   # the line load is left out
     end
 
-    @testset "3d. member displacements on a P-Δ state are the exact field (A-718)" begin
+    @testset "3d. member displacements and deflection profiles on a P-Δ state are the exact field (A-718)" begin
         # A pinned-pinned column of length L under axial compression P and a uniform lateral
         # load w, one element. Bernoulli–Euler, k² = P/EI: EI·v″ = −(w·x(L − x)/2 + P·v),
         # v(0) = v(L) = 0, so (Timoshenko & Gere, Theory of Elastic Stability, ch. 1,
@@ -265,6 +265,15 @@ end
         @test Asap.ElementForceAndDisplacement(el, m, Asap.AbstractLoad[ll]; resolution = 3).displacements.ulocal == D.ulocal
         err = try Asap.ElementDisplacements(el, m, Asap.AbstractLoad[]); nothing catch e; e end
         @test err isa ArgumentError && occursin("do not superpose", err.msg)
+        # The deflection profiles too (a vertical member: the transverse magnitude), and only
+        # for the state's u and solved loads.
+        p = Asap.element_deflection_profiles(m, m.u, m.loads; resolution = 3)[1]
+        @test p[2] ≈ vmid rtol = 1e-8
+        @test Asap.element_deflection_profile(el, m, copy(m.u), Asap.AbstractLoad[ll]; resolution = 3) == p
+        @test Asap.element_max_deflections(m, m.u, m.loads; resolution = 3)[el.elementID] == maximum(abs, p)
+        err = try Asap.element_deflection_profiles(m, 0.5 .* m.u, m.loads); nothing catch e; e end
+        @test err isa ArgumentError && occursin("A-718", err.msg)
+        @test_throws ArgumentError Asap.element_deflection_profile(el, m, m.u, Asap.AbstractLoad[])
         # A linear state: any subset, the first-order kernel, bitwise.
         Asap._first_order_state!(m, "test")
         for loads in (Asap.AbstractLoad[], Asap.AbstractLoad[ll])
@@ -275,6 +284,10 @@ end
         end
         @test Asap.ElementDisplacements(el, m; resolution = 3).ulocal ==
               Asap.ElementDisplacements(el, m, Asap.AbstractLoad[ll]; resolution = 3).ulocal
+        o2 = Asap._deflections!(Asap._deflections_out(3), el, 0.5 .* m.u[el.globalID], Asap.AbstractLoad[],
+                                range(0, L, 3), Asap._frame_scratch())
+        @test Asap.element_deflection_profiles(m, 0.5 .* m.u, Asap.AbstractLoad[]; resolution = 3)[1] ==
+              hypot.(o2.Dy, o2.Dz)
     end
 
     @testset "3e. post_process! refuses a P-Δ u (A-778)" begin

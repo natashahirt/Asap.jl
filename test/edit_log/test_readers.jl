@@ -281,8 +281,8 @@ _RD_MODEL_FREE = (
     # (element, loads) replaced by (element, model, loads) (register A-718, as A-707)
     (:ElementDisplacements_loads, 1, _rd_portal, h -> Asap._first_order_state!(h.m, "test"),
      (h, c) -> ElementDisplacements(h.el, h.m, Asap.AbstractLoad[])),
-    (:element_deflection_profile, 1, _rd_portal, h -> Asap._first_order_state!(h.m, "test"),
-     (h, c) -> Asap.element_deflection_profile(h.el, h.m.u, Asap.AbstractLoad[])),
+    (:element_deflection_profile, 1, _rd_portal, h -> Asap._first_order_state!(h.m, "test"),   # model form (A-718)
+     (h, c) -> Asap.element_deflection_profile(h.el, h.m, h.m.u, Asap.AbstractLoad[])),
     # the prescribed-membrane K_G reads no solved state: structure levels only
     (:assemble_geometric_stiffness_σ, 2, _rd_slab, h -> nothing,
      (h, c) -> assemble_geometric_stiffness(h.m, [-1000.0, 0.0, 0.0])))
