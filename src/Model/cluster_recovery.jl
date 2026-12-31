@@ -164,6 +164,9 @@ end
 
 @inline _two_sum(a::Float64, b::Float64) = (s = a + b; z = s - a; (s, (a - (s - z)) + (b - z)))
 @inline _two_prod(a::Float64, b::Float64) = (p = a * b; (p, fma(a, b, -p)))
+"""One Dot2 step: `(s, c)` plus the product `x·y`, `s + c` its compensated sum."""
+@inline _dot2(s::Float64, c::Float64, x::Float64, y::Float64) =
+    (pq = _two_prod(x, y); ss = _two_sum(s, pq[1]); (ss[1], c + pq[2] + ss[2]))
 
 """`F − A u` by Dot2 (Ogita, Rump and Oishi 2005, Alg. 4.5), rounded once (0107 §3)."""
 function _residual2(A::SparseMatrixCSC{Float64, Int}, u::AbstractVector{Float64}, F::Vector{Float64})
@@ -173,9 +176,7 @@ function _residual2(A::SparseMatrixCSC{Float64, Int}, u::AbstractVector{Float64}
         uj = u[j]
         for k in nzrange(A, j)
             i = rv[k]
-            p, pe = _two_prod(-nz[k], uj)
-            s, se = _two_sum(hi[i], p)
-            hi[i] = s; lo[i] += pe + se
+            hi[i], lo[i] = _dot2(hi[i], lo[i], -nz[k], uj)
         end
     end
     return hi .+ lo
@@ -206,22 +207,21 @@ end
     return m
 end
 
-"""γ = `rowmax(K δ_e)` (0107 §3) of every element: frames, then shells, then springs (k·δ)."""
+"""γ = `rowmax(K δ_e)` (0107 §3) of every frame, then every shell."""
 function _gammas(model::Model, δ::Vector{Float64}, Fr::Float64, Mr::Float64)
     g = Float64[]
     for el in model.frame_elements; push!(g, _rowmax(el.K * δ[el.globalID], Fr, Mr)); end
     for el in model.shell_elements; push!(g, _rowmax(el.K * δ[el.globalID], Fr, Mr)); end
-    for s in model.springs; push!(g, _rowmax(collect(s.stiffness) .* δ[s.globalID], Fr, Mr)); end
     return g
 end
 
-"""floor per union–find root: the largest γ over the unflagged elements with a node under that
-root (the ring, 0107 §3), −1 where no element reaches it."""
+"""floor per union–find root: the largest γ over the ring (0107 §3), the unflagged elements
+with a node under that root and a node outside it (they hold its boundary; a spring, grounded,
+holds none), −1 where there is none."""
 function _ring_floor(model::Model, p::Vector{Int}, isfl::BitVector, γ::Vector{Float64})
     fl = fill(-1.0, model.nNodes)
     k = _ring_add!(fl, p, isfl, γ, 0, model.frame_elements)
-    k = _ring_add!(fl, p, isfl, γ, k, model.shell_elements)
-    _ring_add!(fl, p, isfl, γ, k, model.springs)
+    _ring_add!(fl, p, isfl, γ, k, model.shell_elements)
     return fl
 end
 
@@ -229,10 +229,10 @@ function _ring_add!(fl::Vector{Float64}, p::Vector{Int}, isfl::BitVector, γ::Ve
     for el in els
         k += 1
         k <= length(isfl) && isfl[k] && continue
-        gid = el.globalID
-        for a in 1:6:length(gid)
+        gid = el.globalID; ends = 1:6:length(gid)
+        for a in ends
             r = _uf_root(p, (gid[a] - 1) ÷ 6 + 1)
-            fl[r] = max(fl[r], γ[k])
+            any(b -> _uf_root(p, (gid[b] - 1) ÷ 6 + 1) != r, ends) && (fl[r] = max(fl[r], γ[k]))
         end
     end
     return k
@@ -255,7 +255,7 @@ function _rigid_split_estimate!(v::AbstractVector{Float64}, b::AbstractVector{Fl
         i, j = mod1(k + 1, 3), mod1(k + 2, 3)                # (θ × r)_k = θ_i r_j − θ_j r_i
         s = 0.0; c = 0.0
         for (x, y) in ((ue[3 + i], rh[j]), (ue[3 + i], rl[j]), (-ue[3 + j], rh[i]), (-ue[3 + j], rl[i]))
-            p, pe = _two_prod(x, y); s, se = _two_sum(s, p); c += pe + se
+            s, c = _dot2(s, c, x, y)
         end
         t, te = _two_sum(ue[k], s)
         urh[6 + k] = t; url[6 + k] = te + c
@@ -267,7 +267,7 @@ function _rigid_split_estimate!(v::AbstractVector{Float64}, b::AbstractVector{Fl
     for i in 1:12
         s = 0.0; c = 0.0; m = 0.0
         for j in 1:12
-            p, pe = _two_prod(K[i, j], ud[j]); s, se = _two_sum(s, p); c += pe + se
+            s, c = _dot2(s, c, K[i, j], ud[j])
             m += abs(K[i, j]) * abs(ud[j])
         end
         v[i] = (a[i] - s) - c
@@ -284,10 +284,10 @@ const _Decision = @NamedTuple{members::Vector{Int}, β::Vector{Float64}, reactio
 
 The Float64 decision pass of 0107 §3 (3d/3e) for `u`, the solution of factor `f` for loads
 `F`. e_C: the members' rigid-split estimates plus bounds, and the cluster's reaction rows
-(signed sum through Gᵀ plus the bounds). floor_C: the largest γ = rowmax(K δ) over the ring:
-the unflagged frames, shells and springs at a cluster node. Solve iff e_C > floor_C, or the
-ring is empty (P2-1: the cluster's own γ is the order of its loss, not a floor); δ is one
-step of refinement, a second only in the close band floor/4 < e_C ≤ floor.
+(signed sum through Gᵀ plus the bounds). floor_C: the largest γ = rowmax(K δ) over the ring
+(`_ring_floor`). Solve iff e_C > floor_C, or the ring is empty (P2-1: the cluster's own γ is
+the order of its loss, not a floor); δ is one step of refinement, a second only in the close
+band floor/4 < e_C ≤ floor.
 """
 function _recovery_decide(model::Model, u::AbstractVector{Float64}, F::Vector{Float64},
                           f::StiffnessFactor, Fr::Float64, Mr::Float64)
@@ -318,7 +318,7 @@ function _recovery_decide(model::Model, u::AbstractVector{Float64}, F::Vector{Fl
             s = 0.0; c = 0.0; bsum = 0.0
             for e in C, (i, g) in enumerate(els[e].globalID), k in nzrange(lk.Gt, g)
                 rv[k] == d || continue
-                s, se = _two_sum(s, gv[k] * V[i, e]); c += se
+                s, c = _dot2(s, c, gv[k], V[i, e])
                 bsum += abs(gv[k]) * Bd[i, e]
             end
             eC = max(eC, (abs(s + c) + bsum) / ((d - 1) % 6 < 3 ? Fr : Mr))

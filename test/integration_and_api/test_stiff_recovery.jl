@@ -416,7 +416,7 @@ end
         @test Asap._recovery_clusters(m) == NamedTuple[]
     end
 
-    @testset "T-skip: a flood within its floor is skipped and recorded" begin
+    @testset "T-skip: a chain within its floor is skipped and recorded; a flood is solved" begin
         n = 400
         sec = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-4, Iy = 5e-5, J = 2e-5, ρ = 7850.0)
         ns = [Node([4.0 * i / n, 0.0, 0.0], i == 0 ? :fixed : :free) for i in 0:n]
@@ -431,17 +431,15 @@ end
         @test all(k -> m.frame_elements[k].forces == f0[k], eachindex(f0))
         @test m.reactions[m._fixedDOFs] == R0
         @test solve_pdelta!(m) isa Any                 # M26: all skipped, so P-Δ runs
-        # A whole-model flood (round-2 model 291: every member flagged, ring = its two x
-        # springs): skipped, its floor (k·δ, 5.0e-8) above its loss (1.8e-8), and Asap's own
-        # flagged outputs within rule (i) of u's error (4.7e-7).
+        # A whole-model flood (round-2 model 291: every member flagged; its two springs are
+        # grounded, so they hold no boundary and the ring is empty): solved. Skipped on the
+        # springs' k·δ, its error was 7.9e-8 against e + floor = 6.8e-8 (critic, cc8a477).
         m = _sr_seed(291)
         cl = Asap._recovery_clusters(m)
-        @test length(cl) == 1 && cl[1].status === :skipped && 0 < cl[1].e <= cl[1].floor
+        @test length(cl) == 1 && cl[1].status === :solved
         @test sort(cl[1].members) == collect(eachindex(m.frame_elements))
-        ref = _sr_ref(m); R0, f0 = _sr_plain(m)
-        eu = _sr_rel(m.u, ref.u)
-        @test _sr_rel(R0, ref.R) <= 2eu
-        @test maximum(norm(f0[e] - ref.f[e]) for e in eachindex(f0)) / maximum(norm, ref.f) <= 2eu
+        e_ = _sr_check(m; must_fail = false)
+        @info "0107 T-skip flood 291" e_
         # A bare post_process! factors once and solves (P).
         m = _sr_P(5e-7)
         r = copy(m.reactions); m._recovery = nothing
