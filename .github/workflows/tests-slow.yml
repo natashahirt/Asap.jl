@@ -1,0 +1,50 @@
+name: Tests (slow tier)
+
+# The slow tier of the suite (ASAP_TEST_TIER=slow, test/runtests.jl): sweeps, convergence
+# ladders, large models, at one thread and at four. Tests.yml runs the fast and guard tiers on
+# every push and pull request; fast + guard + slow is the whole suite. Weekly and by hand; no
+# secrets.
+
+on:
+  schedule:
+    - cron: '0 6 * * 1'   # Mondays 06:00 UTC
+  workflow_dispatch:
+
+concurrency:
+  group: tests-slow-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+  # SPRAL SSIDS (the eigen solves' inertia count) needs both before Asap loads (0066 §9b N1)
+  OMP_CANCELLATION: "TRUE"
+  OMP_PROC_BIND: "TRUE"
+  ASAP_TEST_TIER: slow
+
+jobs:
+  slow:
+    name: Test (slow tier, ${{ matrix.threads }} thread(s))
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        threads: [1, 4]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: '1.12'
+      - uses: julia-actions/cache@v2
+      - name: Resolve
+        shell: julia --color=yes --project=. {0}
+        run: |
+          using Pkg
+          Pkg.instantiate()
+      - name: Test
+        env:
+          THREADS: ${{ matrix.threads }}
+        shell: julia --color=yes --project=. {0}
+        run: |
+          using Pkg
+          Pkg.test(; julia_args = `--threads=$(ENV["THREADS"])`)
