@@ -13,6 +13,7 @@ function _j0_loop(els::Vector{Asap.FrameElement}, N::Float64)
     return J
 end
 _j0_loop_bytes(els) = (_j0_loop(els, -1.0e5); @allocated _j0_loop(els, -1.0e5))
+_populate_loads_allocs(m) = (Asap.populate_loads!(m); @allocations Asap.populate_loads!(m))
 
 @testset "B6 speed pass: exact assembly" begin
     @testset "_sparse_scatter == sparse(I, J, V) and its scatter map" begin
@@ -142,5 +143,22 @@ _j0_loop_bytes(els) = (_j0_loop(els, -1.0e5); @allocated _j0_loop(els, -1.0e5))
         @test_throws "stored stiffness of frame element (id :beam7), resultant map does not match" Asap._check_primal_K(bad, el.K, "frame element", el, ", resultant map")
         @test_throws "stored stiffness of frame element (id :beam7) does not match" Asap._check_primal_K(bad, el.K, "frame element", el)
         @test (@allocated Asap._check_primal_K(Kd, el.K, "frame element", el)) <= 1300   # the one D array
+    end
+
+    @testset "populate_loads!: no allocation per load (A-32 check, 1.4.0 bench)" begin
+        # more than 512 node loads of two types: a loop over the abstract `model.loads` field
+        # boxed its iteration state past the 512th load (+841 allocations on the bench frame).
+        # Node loads only: assembling a member load allocates in its own kernel.
+        sec = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = 1e-4, Iy = 5e-5, J = 2e-5, ρ = 7850.0)
+        ns = [Node([3.0i, 0.0, 0.0], i == 0 ? :fixed : :free) for i in 0:300]
+        els = Element[Element(ns[i], ns[i + 1], sec) for i in 1:300]
+        loads = Asap.AbstractLoad[]
+        for i in 2:301
+            push!(loads, NodeForce(ns[i], [1.0, 0.0, -2.0]), NodeMoment(ns[i], [0.0, 3.0, 0.0]))
+        end
+        m = Model(ns, els, loads)
+        process!(m)
+        @test length(m.loads) == 600
+        @test _populate_loads_allocs(m) == 0
     end
 end
