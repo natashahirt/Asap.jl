@@ -157,7 +157,8 @@ Post process a model from its displacements `model.u`.
 - `:all`      — reactions + node result fields + element forces (default)
 - `:elements` — element forces only (fastest for internal analysis like EFM)
 - `:nodes`    — reactions + node result fields only
-- `:none`     — skip all post-processing
+- `:none`     — write no results (the near-rigid record below is still written, so a later
+                [`reactions!`](@ref) or [`post_process_elements!`](@ref) recovers)
 
 First the near-rigid clusters of `model.u` are decided and solved (`model._recovery`,
 proposal 0107 §3–§5.1), which [`reactions!`](@ref) and [`post_process_elements!`](@ref) then
@@ -177,7 +178,7 @@ end
 """`post_process!` with the factor `f` that produced `model.u` (`nothing`: factored only if a
 member flags), which the near-rigid decision back-substitutes on (0107 §3)."""
 function _post_process!(model::Model, targets::Symbol, f::Union{Nothing, StiffnessFactor})
-    model._recovery = targets === :none ? nothing : _cluster_recovery(model, f)
+    model._recovery = _cluster_recovery(model, f)    # every target: later readers route it
     if targets ∈ (:all, :nodes)
         reactions!(model)
         post_process_nodes!(model)

@@ -198,13 +198,17 @@ function _element_internal_forces(element::Element, u_e::AbstractVector{Float64}
     return ElementInternalForces(element, resolution, collect(xs), o.P, o.Mz, o.Vy, o.My, o.Vz, o.T)
 end
 
-"""`Rᵀ·forces − Q` of a member of a solved near-rigid cluster (0107 §5.1: its K̂_e u_e), else
-`nothing`."""
+"""K̂_e u_e of a member of a solved near-rigid cluster, from the record (0107 §5.1; not from
+`element.forces`, which `post_process!(…; targets = :none)` leaves unwritten), else `nothing`."""
 function _routed_Ku(element::AbstractElement, model::Model)
     rec = _live_recovery(model)
     (rec !== nothing && element isa Element && _is_model_frame_element(model, element) &&
      insorted(element.elementID, rec.routed)) || return nothing
-    return transpose(element.R) * element.forces .- element.Q
+    for c in rec.clusters
+        k = c.solved ? findfirst(==(element.elementID), c.members) : nothing
+        k === nothing || return c.Ku[:, k]
+    end
+    return nothing
 end
 
 """

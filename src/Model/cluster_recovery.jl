@@ -7,6 +7,11 @@
 # per cluster in Float64 (§3), re-solve the decided clusters in 256 bits (§4), route their
 # end forces and reaction rows (§5.1), the recovery map's rows (§5.1) and the derivatives
 # (§5.2), all from one block build (`_cluster_block`). Every other output stays Asap's, bitwise.
+#
+# What is bounded: a recovered output's error is at most u's own error carried into it plus
+# the recovery floor (§3: a solved cluster leaves its ring's γ; a skipped one, its e_C ≤
+# floor_C). The re-solve removes the cancellation, not the error u already carries, so the
+# result is not bounded by 2·e_u or by the ordinary members' error (round-2 model 13912).
 
 """η of 0107 §3: a member with β > η is flagged."""
 const _RECOVERY_ETA = 1e-9
@@ -58,11 +63,12 @@ function _any_flagged(model::Model, u::AbstractVector{Float64}, Fr::Float64, Mr:
     return false
 end
 
-"""`model._recovery` if written at the current edit counts, else `nothing` (0107 §5.1; a
-`solve_pdelta!` state has none: `_mark_u_unsolved!` clears it, A-1086)."""
+"""`model._recovery` if written at the current edit counts for a current first-order `u`, else
+`nothing` (0107 §5.1). A `solve_pdelta!` state has none (A-1086); `add_springs!` keeps the
+edit counts but marks `u` stale (`_u_generation`), and then the record is not used."""
 @inline function _live_recovery(model::Model)
     rec = model._recovery
-    (rec === nothing || rec.edits != _counts(model._log)) && return nothing
+    (rec === nothing || model._u_generation <= 0 || rec.edits != _counts(model._log)) && return nothing
     return rec
 end
 

@@ -502,6 +502,36 @@ end
         Asap._first_order_state!(m, "test")
         @test Asap._live_recovery(m) !== nothing
     end
+
+    @testset "T-none: every post_process! target leaves a record later readers route (critic)" begin
+        m = _sr_P(5e-7)
+        R1 = copy(m.reactions); f1 = [copy(el.forces) for el in m.frame_elements]
+        o1 = ElementInternalForces(m.frame_elements[1], m)
+        R0, f0 = _sr_plain(m)                          # Asap's own: off by 2e-3 / 3e-3 here
+        @test norm(f0[1] - f1[1]) > 1e-6 * maximum(norm, f1)
+        for t in (:none, :elements, :nodes, :all)
+            post_process!(m; targets = t)
+            @test Asap._live_recovery(m) !== nothing
+            fill!(m.frame_elements[1].forces, NaN)     # the sampler reads the record, not forces
+            o = ElementInternalForces(m.frame_elements[1], m)
+            @test o.P == o1.P && o.Vy == o1.Vy && o.Mz == o1.Mz
+            Asap.reactions!(m); Asap.post_process_elements!(m)
+            @test m.reactions == R1
+            @test all(k -> m.frame_elements[k].forces == f1[k], eachindex(f1))
+        end
+    end
+
+    @testset "T-springs: add_springs! after a solve leaves no record in use (critic)" begin
+        m = _sr_P(5e-7)
+        @test Asap._live_recovery(m) !== nothing
+        add_springs!(m, [Spring(m.nodes[3]; kx = 1e6)])
+        @test Asap._live_recovery(m) === nothing
+        @test Asap._recovery_clusters(m) == NamedTuple[]
+        @test_throws ArgumentError post_process!(m)
+        @test_throws ArgumentError ElementInternalForces(m.frame_elements[1], m)
+        Asap._first_order_state!(m, "test")            # a new solve writes a new record
+        @test Asap._live_recovery(m) !== nothing
+    end
 end
 
 # ---------------------------------------------------------------------------------------------
