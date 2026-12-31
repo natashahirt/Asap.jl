@@ -18,7 +18,9 @@
 # Asap. Underscore fields are private and not recorded. Types print relative to Asap, so
 # the text does not depend on what the calling process has loaded.
 # Not recorded (0067 §5.4): return types, exception types, keyword defaults (pinned by
-# snapshot/defaults.jl), docstrings, non-exported names.
+# snapshot/defaults.jl), docstrings, non-exported names, and the methods Asap adds to Base
+# functions on its types (`length(::Element)`, `show`, indexing): behaviour outside this
+# snapshot (register A-955).
 
 module AsapSurface
 

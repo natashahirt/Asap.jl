@@ -277,11 +277,14 @@ end
         @test isnan(res.amplification)
     end
 
-    @testset "amplification is NaN for a model with no free DOFs" begin
+    @testset "a model with no free DOFs throws (A-955)" begin
+        # Was PDeltaResult(0, NaN); aligned with modal_analysis and solve_buckling!,
+        # which throw ArgumentError (register A-955, 0067 R-2 (i)).
         a = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 0.0u"m"]), :fixed)
         b = Node(ustrip.(u"m", [0.0u"m", 0.0u"m", 3.0u"m"]), :fixed)
         m = Model([a, b], [Element(a, b, _nx_section())], [NodeForce(b, ustrip.(u"N", [1.0e3, 0.0, -1.0e5] .* u"N"))])
-        @test isnan(solve_pdelta!(m).amplification)
+        err = try solve_pdelta!(m); nothing catch e; e end
+        @test err isa ArgumentError && occursin("solve_pdelta!: the model has no free DOFs", err.msg)
     end
 
     @testset "no-sway guard holds on a tall symmetric frame (round-off sway)" begin
