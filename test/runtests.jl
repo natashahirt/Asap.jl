@@ -43,6 +43,7 @@ empty!(REFERENCE_ROWS)   # 0023 D164b: the published-reference rows of this run
     if tier(:guard)
         include("test_frozen_defaults.jl")       # 0067 P6: every keyword and positional default (snapshot/defaults.jl)
         include("speed/test_exact_assembly.jl")  # B6.speed-pass: exact faster assembly
+        include("speed/test_unflagged_cost.jl")  # 0107: no cost on an unflagged model (1.5.0 bench)
     end
     if tier(:slow)
         include("edit_log/test_readers.jl")       # proposal 0060: readers and derived objects

@@ -178,7 +178,9 @@ end
 """`post_process!` with the factor `f` that produced `model.u` (`nothing`: factored only if a
 member flags), which the near-rigid decision back-substitutes on (0107 §3)."""
 function _post_process!(model::Model, targets::Symbol, f::Union{Nothing, StiffnessFactor})
-    model._recovery = _cluster_recovery(model, f)    # every target: later readers route it
+    rec = _cluster_recovery(model, f)                # every target: later readers route it
+    model._recovery = rec
+    model._unflagged = rec === nothing ? (model._u_generation, _counts(model._log)) : _UNKNOWN_FLAGS
     if targets ∈ (:all, :nodes)
         reactions!(model)
         post_process_nodes!(model)

@@ -31,11 +31,12 @@ const _RECOVERY_WORK = 4e7
 # 1. Flag
 # -----------------------------------------------------------------------------
 
-"""`(F_ref, M_ref)` of 0107 §3 for the loads `p − pf` (N, N·m); ℓ from `_eq_model_box`."""
-function _recovery_scales(model::Model, p::AbstractVector{Float64}, pf::AbstractVector{Float64})
+"""`(F_ref, M_ref)` of 0107 §3 for the loads `p − pf` (`p` when `pf === nothing`; N, N·m); ℓ
+from `_eq_model_box`."""
+function _recovery_scales(model::Model, p::AbstractVector{Float64}, pf::Union{Nothing, AbstractVector{Float64}})
     fF = fM = 0.0
     @inbounds for d in eachindex(p)
-        v = abs(p[d] - pf[d])
+        v = abs(pf === nothing ? p[d] : p[d] - pf[d])
         (d - 1) % 6 < 3 ? (fF = max(fF, v)) : (fM = max(fM, v))
     end
     ℓ = _eq_model_box(model)[2]
@@ -72,9 +73,15 @@ edit counts but marks `u` stale (`_u_generation`), and then the record is not us
     return rec
 end
 
+"""Whether `u` is `model.u` and `post_process!` found no member flagged at it in the model's
+current state (0107 §3): a call at that `u` then needs no β pass (it gives the same answer)."""
+_known_unflagged(model::Model, u) = u === model.u && model._u_generation > 0 &&
+    model._unflagged == (model._u_generation, _counts(model._log))
+
 """What `post_process!` writes into `model._recovery` (0107 §3–§4): `nothing` unless a member
 flags. `f`: the factor of `u` (`nothing`: factored here, only when a member flags)."""
 function _cluster_recovery(model::Model, f::Union{Nothing, StiffnessFactor})
+    isempty(model.frame_elements) && return nothing   # only frame members flag
     Fr, Mr = _recovery_scales(model, model._P, model._Pf)
     Fr > 0 || return nothing                     # no loads: u = 0, nothing can cancel
     _any_flagged(model, model.u, Fr, Mr) || return nothing
@@ -668,17 +675,15 @@ on `f` (one multi-RHS solve), the β pass and, if a member flags, the decision."
 function _map_decisions(model::Model, f::StiffnessFactor,
                         basis::AbstractVector{<:AbstractVector{<:AbstractLoad}})
     out = _Decision[]
-    isempty(basis) && return out
+    (isempty(basis) || isempty(model.frame_elements)) && return out   # only frame members flag
     U = full_displacements(f, solve(f, load_matrix(model, f, basis)))
     Fs = _basis_loads(model, basis)
-    z0 = zeros(model.nDOFs)
     for j in axes(Fs, 2)
-        F = Fs[:, j]
-        Fr, Mr = _recovery_scales(model, F, z0)
+        Fr, Mr = _recovery_scales(model, view(Fs, :, j), nothing)
         Fr > 0 || continue                           # a zero column: u = 0, nothing to recover
         u = view(U, :, j)
         _any_flagged(model, u, Fr, Mr) || continue
-        for c in _recovery_decide(model, u, F, f, Fr, Mr)
+        for c in _recovery_decide(model, u, Fs[:, j], f, Fr, Mr)
             c.solve && push!(out, c)
         end
     end
@@ -694,6 +699,10 @@ joined again (`_cluster_groups`), and `own[r]`, the cluster row `r` is routed th
 """
 function _map_recovery(model::Model, f::StiffnessFactor, rows::AbstractVector,
                        basis::AbstractVector{<:AbstractVector{<:AbstractLoad}})
+    isempty(model.frame_elements) && return nothing  # only frame members flag
+    # The basis of the model's own loads on the model's own stiffness has U = model.u.
+    (!f._exclude_shells && length(basis) == 1 && basis[1] === model.loads &&
+     _known_unflagged(model, model.u)) && return nothing
     decs = _map_decisions(model, f, basis)
     isempty(decs) && return nothing
     lk = _link_maps(model)
@@ -819,26 +828,35 @@ function _block_cross(B, x::AbstractVector, toU::Bool)
     return out
 end
 
+"""`members` of `_sens_state` when no cluster is solved (read only)."""
+const _NONE_SOLVED = Vector{Int}[]
+
 """The element of block entry `b`."""
 _block_el(model::Model, b::Tuple{Symbol, Int}) = b[1] === :frame ? model.frame_elements[b[2]] :
     b[1] === :shell ? model.shell_elements[b[2]] : model.springs[b[2]]
 
 """
-    _sens_state(model, f, X, Fs, members, who) -> Union{Nothing, NamedTuple}
+    _sens_state(model, f, X, loads, members, who) -> Union{Nothing, NamedTuple}
 
 The solved clusters of a sensitivity call (0107 §5.2): those of `members` (a map's
-`_clusters`) or, when `nothing`, those the decision pass solves in some column of the full
-displacements `X` under the loads `Fs` (`p − pf`, every DOF); each with its block and, per
+`_clusters`; empty: none) or, when `nothing`, those the decision pass solves in some column of
+the full displacements `X` under the loads `Fs` (`p − pf`, every DOF; `loads` is `Fs` or the
+basis it is assembled from, only when needed); each with its block and, per
 column, z (`_block_z`) and each member's K̂_e u_e (`Ku`, rounded once). Also `pos` (DOF → solve position) and `skip`, the block elements,
 whose terms the 256-bit pass replaces. `nothing` when there is none.
 """
 function _sens_state(model::Model, f::StiffnessFactor, X::AbstractMatrix{Float64},
-                     Fs::AbstractMatrix{Float64}, members, who::String)
+                     loads, members, who::String)
+    (isempty(model.frame_elements) || (members !== nothing && isempty(members))) && return nothing
+    return _sens_clusters(model, f, X, loads isa AbstractMatrix ? loads : _basis_loads(model, loads),
+                          members, who)
+end
+function _sens_clusters(model::Model, f::StiffnessFactor, X::AbstractMatrix{Float64},
+                        Fs::AbstractMatrix{Float64}, members, who::String)
     decs = _Decision[]
     if members === nothing
-        z0 = zeros(model.nDOFs)
         for b in axes(X, 2)
-            Fr, Mr = _recovery_scales(model, view(Fs, :, b), z0)
+            Fr, Mr = _recovery_scales(model, view(Fs, :, b), nothing)
             Fr > 0 || continue                       # a zero column (B3)
             u = view(X, :, b)
             _any_flagged(model, u, Fr, Mr) || continue

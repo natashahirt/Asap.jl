@@ -52,6 +52,9 @@ struct _ClusterRecovery
     edits::NTuple{5, Int}
 end
 
+"""`model._unflagged` before `post_process!` has found a `u` with no flagged member (0107)."""
+const _UNKNOWN_FLAGS = (0, (0, 0, 0, 0, 0))
+
 # =============================================================================
 # make_ids! - Assign sequential IDs to model components
 # =============================================================================

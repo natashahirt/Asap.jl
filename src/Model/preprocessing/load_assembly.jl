@@ -255,7 +255,8 @@ _check_model_load(model::Model, load::AbstractLoad) =
 """The solution `model.u` now belongs to the loads of the current generation; the
 near-rigid recovery record of the previous `u` is cleared (`post_process!` writes the new
 one, proposal 0107 §5.1)."""
-_mark_u_solved!(model::Model) = (model._u_generation = model._load_generation; model._recovery = nothing; nothing)
+_mark_u_solved!(model::Model) = (model._u_generation = model._load_generation; model._recovery = nothing;
+                                  model._unflagged = _UNKNOWN_FLAGS; nothing)
 
 """`model.u` was written by a solve that is not the linear one of the current loads (P-Δ,
 a rigid-link solve): the linear sensitivities must refuse it (register A-14), while the
@@ -265,7 +266,8 @@ other readers of the solved state accept it until the next load generation."""
 # value, the sensitivities the signed one. The constructor's `typemin(Int)` matches none.
 # It also clears the near-rigid recovery record (0107 §5.1, critic R3-2): a first-order record
 # must not survive into a P-Δ iterate.
-_mark_u_unsolved!(model::Model) = (model._u_generation = -model._load_generation; model._recovery = nothing; nothing)
+_mark_u_unsolved!(model::Model) = (model._u_generation = -model._load_generation; model._recovery = nothing;
+                                    model._unflagged = _UNKNOWN_FLAGS; nothing)
 
 """Whether `model.u` was solved (by any solve) from the current load generation."""
 _u_current(model::Model) = abs(model._u_generation) == model._load_generation

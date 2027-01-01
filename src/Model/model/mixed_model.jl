@@ -65,6 +65,7 @@ mutable struct Model{F<:FrameElement, S<:ShellElement}
     const links::ModelVector{RigidLink}  # Model-owned rigid links (proposal 0061 §2.1); edits are level 2
     _T::Union{Nothing, _LinkReduction}   # Derived from `links` by process!/update! (not loads_only); nothing when nothing is tied
     _recovery::Union{Nothing, _ClusterRecovery}  # Near-rigid members of the post-processed `u` (0107); cleared by _mark_u_solved!/_mark_u_unsolved!
+    _unflagged::Tuple{Int, NTuple{5, Int}}       # (u generation, edit counts) at which post_process! flagged nothing (0107; `_known_unflagged`)
 
     function Model(
         nodes::AbstractVector{Node},
@@ -108,7 +109,8 @@ mutable struct Model{F<:FrameElement, S<:ShellElement}
             log,
             ModelVector(RigidLink[], log, _VALUES, :links),
             nothing,
-            nothing
+            nothing,
+            _UNKNOWN_FLAGS
         )
     end
 end

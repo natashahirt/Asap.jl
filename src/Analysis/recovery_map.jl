@@ -250,7 +250,7 @@ struct RecoveryMap
     _dep::Vector{Int}                     # tied slave DOFs (0061 §4.2)
     _Rdep::SparseMatrixCSC{Float64, Int}  # the rows on them before the reduction
     _geometric::Bool                      # reaction rows with a caller's K_G (`geometric_stiffness`)
-    _clusters::Vector{Vector{Int}}        # members of the clusters its rows re-solve (0107 §5.1)
+    _clusters::Vector{Vector{Int}}        # members of the clusters its rows re-solve (0107 §5.1); read only (`_NONE_SOLVED` when none)
 end
 
 const _FORCE_ROWS = (:P, :Vy, :Vz, :T, :Mz, :My)
@@ -442,7 +442,7 @@ function recovery_map(model::Model, f::StiffnessFactor,
     dep = G === nothing ? Int[] : copy(model._T.dependent)
     return RecoveryMap(collect(rows), R, C, copy(f._dofs), f._generation, _counts(model._log),
                        collect(cuts), cutfr, dep, Rfull[:, dep], geometric_stiffness !== nothing,
-                       rec === nothing ? Vector{Int}[] : [c.members for c in rec.cls])
+                       rec === nothing ? _NONE_SOLVED : [c.members for c in rec.cls])
 end
 
 """

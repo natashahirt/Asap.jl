@@ -794,6 +794,8 @@ end
 _sens_elements(m::Model) = AbstractElement[m.frame_elements; m.shell_elements; m.springs]
 
 const _NO_SKIP = IdSet{AbstractElement}()            # read only: no 0107 block elements
+const _NO_SDS = Any[]                                 # read only: no 0107 seed passes
+const _NO_FD = zeros(0, 0)                            # read only: no 0107 load terms
 
 """
 Calls `f(globalIDs, v, el)` for each element and load seed `s` touches; together the `v`
@@ -1124,10 +1126,10 @@ elements. It also throws when the stored state does not match the current model:
 function displacement_tangent(model::Model, f::StiffnessFactor,
                               u::Vector{Float64}, seeds::AbstractVector{ParameterSeed})
     ctx, lidx, buf, lt = _sensitivity_state(model, f, u, seeds)
-    x = reshape(u, :, 1)
-    st = _sens_state(model, f, x, reshape(model._P .- model._Pf, :, 1), nothing, "displacement_tangent")
+    st = _known_unflagged(model, u) ? nothing :
+        _sens_state(model, f, reshape(u, :, 1), reshape(model._P .- model._Pf, :, 1), nothing, "displacement_tangent")
     rhs = zeros(model.nDOFs, length(seeds))
-    sds = Any[]
+    sds = st === nothing ? _NO_SDS : Any[]
     for (j, s) in enumerate(seeds)
         _foreach_rhs(ctx, lidx, s, u, buf; skip = st === nothing ? _NO_SKIP : st.skip) do gid, v, _
             @views rhs[gid, j] .+= v                  # dF/dp − (dK/dp) u
@@ -1142,6 +1144,7 @@ function displacement_tangent(model::Model, f::StiffnessFactor,
         return _expand(_reduction(f), solve(f, _reduce(_reduction(f), rhs)), model.nDOFs)     # du = T K_r⁻¹ Tᵀ rhs
     end
     du = zeros(model.nDOFs, length(seeds))
+    x = reshape(u, :, 1)
     for j in eachindex(seeds)                       # du = T K_r⁻¹ (Tᵀ(rhs − Kδ) − dTᵀc) + δ (§4.2)
         moves = _moves(lt, j)
         st === nothing || _check_sens_moves(model, st, moves, "displacement_tangent")
@@ -1223,9 +1226,9 @@ function _basis_tangent_rhs(model::Model, f::StiffnessFactor,
                             basis::AbstractVector{<:AbstractVector{<:AbstractLoad}},
                             seeds::AbstractVector{ParameterSeed}, who::String; clusters = nothing)
     X, ctx, lidxs, buf, lt = _basis_sens_setup(model, f, U, basis, seeds, who)
-    st = _sens_state(model, f, X, _basis_loads(model, basis), clusters, who)
+    st = _sens_state(model, f, X, basis, clusters, who)
     rhs = zeros(model.nDOFs, length(basis), length(seeds))
-    sds = Any[]
+    sds = st === nothing ? _NO_SDS : Any[]
     for (j, s) in enumerate(seeds)
         _foreach_basis_rhs(ctx, lidxs, s, X, buf; skip = st === nothing ? _NO_SKIP : st.skip) do gid, v, b
             if b === nothing
@@ -1348,7 +1351,7 @@ function displacement_adjoint(model::Model, f::StiffnessFactor,
     g = reshape(Vector{Float64}(dJdu), :, 1)
     return first(_basis_adjoint(model, f, reshape(u[f._dofs], :, 1), [model.loads], _reduce(_reduction(f), g),
                                 nothing, nothing, f._G === nothing ? nothing : g, seeds,
-                                "displacement_adjoint"))
+                                "displacement_adjoint"; clusters = _known_unflagged(model, u) ? _NONE_SOLVED : nothing))
 end
 
 """
@@ -1406,7 +1409,7 @@ function _basis_adjoint(model::Model, f::StiffnessFactor, U::StridedMatrix{Float
     X, ctx, lidxs, buf, lt = _basis_sens_setup(model, f, U, basis, seeds, who)
     size(dJdU) == size(U) || throw(DimensionMismatch(
         "$who: dJdU is $(size(dJdU)); expected $(size(U)) (the size of U)."))
-    st = _sens_state(model, f, X, _basis_loads(model, basis), clusters, who)
+    st = _sens_state(model, f, X, basis, clusters, who)
     w = Matrix{Float64}(dJdU)
     wU = st === nothing ? nothing : _sens_condense!(w, st)                # 0107 §5.2
     Λr = zeros(model.nDOFs, length(basis))           # λ_r placed, zero on fixed DOFs
@@ -1421,9 +1424,9 @@ function _basis_adjoint(model::Model, f::StiffnessFactor, U::StridedMatrix{Float
         cλ = _link_force(model.S, Matrix(G * Λr), μ === nothing ? zeros(model.nDOFs, length(basis)) : μ)
     end
     out = zeros(length(seeds))
-    sds = Any[]
+    sds = st === nothing ? _NO_SDS : Any[]
     keep = st !== nothing                            # the load terms Fd (0107), else empty
-    Fd = keep ? zeros(model.nDOFs, length(basis)) : zeros(0, 0)
+    Fd = keep ? zeros(model.nDOFs, length(basis)) : _NO_FD
     for (j, s) in enumerate(seeds)
         acc = Ref(0.0)
         fill!(Fd, 0.0)
