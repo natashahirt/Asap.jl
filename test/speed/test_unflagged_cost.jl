@@ -46,10 +46,20 @@ _uc_allocs(g) = (g(); @allocations g())
     basis = [m.loads]
     seeds = ParameterSeed[ParameterSeed(frames = [e => (; A = 1.0)]) for e in m.frame_elements[1:5]]
     dJdu = collect(range(-1.0, 1.0; length = m.nDOFs))
-    # The public calls: at or below the pre-0107 counts.
-    @test _uc_allocs(() -> recovery_map(m, f, rows, basis)) <= 389
-    @test _uc_allocs(() -> displacement_adjoint(m, f, m.u, dJdu, seeds)) <= 525
-    @test _uc_allocs(() -> displacement_tangent(m, f, m.u, seeds)) <= 513
+    # The public calls: strictly fewer allocations than the same call with the marker cleared,
+    # which forces the β pass. Relative, so the count does not depend on the platform.
+    calls = (() -> recovery_map(m, f, rows, basis),
+             () -> displacement_adjoint(m, f, m.u, dJdu, seeds),
+             () -> displacement_tangent(m, f, m.u, seeds))
+    marker = m._unflagged
+    for g in calls
+        fast = _uc_allocs(g)
+        m._unflagged = Asap._UNKNOWN_FLAGS
+        full = _uc_allocs(g)
+        m._unflagged = marker
+        @test fast < full
+    end
+    @test Asap._known_unflagged(m, m.u)
     # The 0107 entry points themselves: nothing.
     X = reshape(m.u, :, 1)
     @test _uc_allocs(() -> Asap._map_recovery(m, f, rows, basis)) == 0
