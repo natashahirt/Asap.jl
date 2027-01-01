@@ -218,9 +218,10 @@ The affine demand map of [`recovery_map`](@ref): for basis column `j`,
 `D[:, j] = R·U[:, j] + C[:, j]` ([`demands!`](@ref)).
 
 - `rows`: the caller's [`RecoveryRow`](@ref)s, in the caller's order;
-- `R`: `length(rows) × length(dofs)`, the rows on the solve DOFs;
+- `R`: `length(rows) × length(dofs)`, the rows on the solve DOFs; reading it throws
+  `ArgumentError` on a map with near-rigid clusters (proposal 0107 §5.1, [`recovery_map`](@ref));
 - `C`: `length(rows) × nb`, the load term (member-load fields and sag, applied loads at
-  supports);
+  supports, and the loads at a near-rigid cluster's nodes on its routed rows);
 - `dofs`: the factor's solve DOFs (rows of `U`);
 - `_generation`: the factor's stiffness generation at build;
 - `_edits`: the model's edit-log counts at build (levels 1–5, proposal 0060 §2.8); its
@@ -252,6 +253,19 @@ struct RecoveryMap
     _geometric::Bool                      # reaction rows with a caller's K_G (`geometric_stiffness`)
     _clusters::Vector{Vector{Int}}        # members of the clusters its rows re-solve (0107 §5.1); read only (`_NONE_SOLVED` when none)
 end
+
+# 0107 §5.1: a row routed through a cluster is `H·z_B + y·F_U`, the load on the cluster's own
+# DOFs in C, so on such a map R·u is not a load-free linear map of u: reading `R` throws.
+function Base.getproperty(m::RecoveryMap, s::Symbol)
+    (s === :R && !isempty(getfield(m, :_clusters))) && _throw_cluster_R(m)
+    return getfield(m, s)
+end
+
+@noinline _throw_cluster_R(m::RecoveryMap) = throw(ArgumentError(
+    "RecoveryMap.R: the map routes rows through the near-rigid cluster(s) of frame elements " *
+    "$(getfield(m, :_clusters)) (proposal 0107 §5.1). On those rows R·U is exact only with the " *
+    "map's C for the same loads, which holds the loads at the clusters' nodes, so R alone is " *
+    "not a linear map of displacements: use demands!, with every load pattern as a basis column."))
 
 const _FORCE_ROWS = (:P, :Vy, :Vz, :T, :Mz, :My)
 const _NO_CUT_LINKS = Vector{Tuple{Int, Int}}[]   # the cuts' link terms of a factor without links (never written)
@@ -314,7 +328,9 @@ slave DOFs are formed from its 256-bit block by elimination: R holds `H = a_B �
 on the block's boundary (rounded once) and C adds `a_Uᵀ K_UU⁻¹ F_U`, so `R·U + C` is the
 block's statics with its boundary at `U`. `RecoveryMap._clusters` lists their members (every
 column; a zero-load column changes nothing); [`demand_tangent`](@ref) and
-[`demand_adjoint`](@ref) differentiate the same rows.
+[`demand_adjoint`](@ref) differentiate the same rows. On such a map `R·u` is not the rows for
+a `u` whose loads reach a cluster's nodes (they are in C, column by column), so reading
+`m.R` throws `ArgumentError`: put every load pattern in the basis and use [`demands!`](@ref).
 
 With `exclude_shells` the reaction rows use `S` without the shell stiffness, the matrix
 the factor solved, and shell and cut rows are 0: shells not in the solved stiffness carry
@@ -471,7 +487,7 @@ function demands!(D::StridedMatrix{Float64}, m::RecoveryMap, f::StiffnessFactor,
         "demands!: U has $(size(U, 2)) columns; the map's basis has $(size(m.C, 2))."))
     size(D) == (length(m.rows), size(U, 2)) || throw(DimensionMismatch(
         "demands!: D is $(size(D)); expected $((length(m.rows), size(U, 2)))."))
-    mul!(D, m.R, U)
+    mul!(D, getfield(m, :R), U)
     D .+= m.C
     return D
 end
@@ -1035,7 +1051,7 @@ function demand_tangent(model::Model, f::StiffnessFactor, rm::RecoveryMap,
     own = cl === nothing ? nothing : _row_owner(model, rm.rows, cl.st.cls, cl.st.lk)   # 0107 §5.2
     dD = Array{Float64}(undef, nr, nb, ns)
     for j in 1:ns
-        mul!(view(dD, :, :, j), rm.R, view(dU, :, :, j))
+        mul!(view(dD, :, :, j), getfield(rm, :R), view(dU, :, :, j))
         moves = _moves(lt, j)
         isempty(moves) && continue                   # a seed that moves a link (0061 §4.2):
         δ = _link_delta!(zeros(model.nDOFs, nb), model, moves, X)
@@ -1133,7 +1149,7 @@ function demand_adjoint(model::Model, f::StiffnessFactor, rm::RecoveryMap,
         μ = zeros(model.nDOFs, nb)
         μ[rm._dep, :] = transpose(rm._Rdep) * Wf
     end
-    g, X, lt, cl = _basis_adjoint(model, f, U, basis, Matrix(transpose(rm.R) * Wf), Wres, Wlink, μ,
+    g, X, lt, cl = _basis_adjoint(model, f, U, basis, Matrix(transpose(getfield(rm, :R)) * Wf), Wres, Wlink, μ,
                                   seeds, who; clusters = rm._clusters)
     force = lt === nothing ? nothing : lt.force
     pc = _partial_context(model, f, rm, basis)
