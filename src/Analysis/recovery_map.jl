@@ -102,7 +102,7 @@ link end is a node of one side or a cut node (0061 §5.2). The link term's deriv
 own signs: nothing is converted (0037 D225 converts at the floor service).
 
 Parts (register A-202, A-265; Asap 1.6.0): `part[i]` is the part id of side element
-`elements[i]` (ids exactly `1:P`, each used), stored in `part` (empty: not split). A
+`elements[i]` (ids exactly `1:P`, each used, P ≤ 255), stored in `part` (empty: not split). A
 `:cut` row with `RecoveryRow.part = p` keeps only the terms of part `p`: the `K_e u_e − f_e`
 of its side elements at the cut nodes, their `AreaLoad` shares, and the link terms whose
 off-cut side end (b for `s = +1`, m for `s = −1`) is on part `p`'s elements. The parts'
@@ -113,7 +113,7 @@ and separation checks stay on the whole side. A split cut whose link term has it
 side end on elements of two parts is refused (`ArgumentError` naming the link).
 
 `ShellCut` throws `DimensionMismatch` when `part` and `elements` differ in length and
-`ArgumentError` when the part ids are not exactly `1:P`.
+`ArgumentError` when the part ids are not exactly `1:P` or P > 255.
 `recovery_map` throws `ArgumentError` when a cut node or side element is out of range or
 repeated, a side element is not a ShellTri3, the side elements are not coplanar to
 `FLOOR_PLANAR_RTOL` with one winding, `axis` is not in their plane, or a side node off
@@ -139,6 +139,8 @@ struct ShellCut
             np = isempty(pt) ? 0 : maximum(pt)
             (np >= 1 && minimum(pt) >= 1 && all(p -> p in pt, 1:np)) || throw(ArgumentError(
                 "ShellCut: part ids must be exactly 1:P, each used (got $(sort!(unique(pt))))."))
+            np <= typemax(UInt8) || throw(ArgumentError(
+                "ShellCut: $np parts; at most $(Int(typemax(UInt8))) (the cut frame stores them as UInt8)."))
         end
         return new(collect(Int, nodes), collect(Int, elements),
                    (Float64(origin[1]), Float64(origin[2]), Float64(origin[3])),
@@ -240,7 +242,7 @@ function region_cut(model::Model, shells::AbstractVector{ShellTri3}, regions::Ve
 end
 
 const _CutFrame = NamedTuple{(:ẑ, :t, :ν, :iscut, :part),
-    Tuple{NTuple{3, Float64}, NTuple{3, Float64}, NTuple{3, Float64}, BitVector, Vector{Int}}}
+    Tuple{NTuple{3, Float64}, NTuple{3, Float64}, NTuple{3, Float64}, BitVector, Vector{UInt8}}}
 
 """
     RecoveryMap
@@ -377,8 +379,9 @@ function recovery_map(model::Model, f::StiffnessFactor,
     for loads in basis, load in loads
         _own!(model._log, load)                # C holds it: its edits are model edits (0060 §2.5)
     end
+    nparts = Int[_nparts(c) for c in cuts]          # once per cut, not per row
     for (r, row) in enumerate(rows)
-        _check_row(model, model._freeDOFs, row, r, cuts)
+        _check_row(model, model._freeDOFs, row, r, nparts)
     end
     cutfr = map(c -> _cut_frame(model, c), cuts)      # (ẑ, t, ν, …) of each cut, checked
     # Each cut's link terms (k, s_k, part) (0061 §5.1); none (and no allocation) without
@@ -519,16 +522,16 @@ counts of the model's log (0060 §2.8); throws naming the edit otherwise."""
 end
 
 """
-    _check_row(model, free, row, r, cuts = ShellCut[], who = "recovery_map")
+    _check_row(model, free, row, r, nparts = Int[], who = "recovery_map")
 
 The row checks of [`recovery_map`](@ref) (docs/solve_plan.md §2.1), `free` the free DOFs
 (sorted). Throws `ArgumentError` naming `who` and row `r`.
 """
 function _check_row(model::Model, free::AbstractVector{<:Integer}, row::RecoveryRow, r::Int,
-                    cuts::AbstractVector{ShellCut} = ShellCut[], who::String = "recovery_map")
+                    nparts::AbstractVector{Int} = Int[], who::String = "recovery_map")
     q = row.quantity; t = row.target; k = row.k; ξ = row.ξ
     bad(msg) = throw(ArgumentError(
-        "$who: row $r (:$q, target $t, k $k, ξ $ξ, part $(row.part)): $msg"))
+        "$who: row $r (:$q, target $t, k $k, ξ $ξ$(row.part == 0 ? "" : ", part $(row.part)")): $msg"))
     (q === :cut || row.part == 0) || bad("part must be 0 on a row that is not :cut.")
     if q === :u || q === :reaction || q === :spring_force
         ξ == 0.0 || bad("ξ must be 0.0 for a node or spring row.")
@@ -566,11 +569,11 @@ function _check_row(model::Model, free::AbstractVector{<:Integer}, row::Recovery
             "a link force row needs a tied component.")
         return nothing
     elseif q === :cut
-        ncuts = length(cuts)
+        ncuts = length(nparts)
         1 <= t <= ncuts || bad("cut index outside 1:$ncuts (the `cuts` keyword).")
         1 <= k <= 3 || bad("k must be 1 (force along ẑ), 2 (moment about t) or 3 (moment about ν).")
         ξ == 0.0 || bad("ξ must be 0.0 for a cut row.")
-        np = _nparts(cuts[t])
+        np = nparts[t]
         0 <= row.part <= np || bad(np == 0 ? "the cut is not split (no `part`); part must be 0." :
                                    "part outside 0:$np (0 is the whole cut).")
         return nothing
@@ -664,7 +667,7 @@ function _cut_frame(model::Model, cut::ShellCut)
     isempty(cut.nodes) && bad("no cut nodes.")
     isempty(cut.elements) && bad("no side elements.")
     iscut = falses(nn); side = falses(ne)
-    part = zeros(Int, ne)                # each side element's part (1 on an unsplit cut)
+    part = zeros(UInt8, ne)              # each side element's part (1 on an unsplit cut; ≤ 255, ShellCut)
     for n in cut.nodes
         1 <= n <= nn || bad("cut node $n outside 1:$nn.")
         iscut[n] && bad("cut node $n repeated.")
@@ -678,7 +681,7 @@ function _cut_frame(model::Model, cut::ShellCut)
         1 <= e <= ne || bad("side element $e outside 1:$ne.")
         side[e] && bad("side element $e repeated.")
         side[e] = true
-        part[e] = isempty(cut.part) ? 1 : cut.part[i]
+        part[e] = isempty(cut.part) ? 0x01 : UInt8(cut.part[i])
         el = model.shell_elements[e]
         el isa ShellTri3 || bad("side element $e is not a ShellTri3.")
         _dot3(el.LCS[3], ẑ) >= 1 - FLOOR_PLANAR_RTOL || bad(
@@ -786,7 +789,7 @@ function _cut_weights(k::Int, x, O, fr)
 end
 
 """Whether a term of part `p` is in a row of part `pr` (0: the whole cut)."""
-_in_part(p::Int, pr::Int) = pr == 0 || p == pr
+_in_part(p::Integer, pr::Int) = pr == 0 || p == pr
 
 """R coefficients of `:cut` row `r` (component `k`, part `pr`): `w·K_e[rows of the node, :]`
 for each cut node of each side element of the part, pushed at `el.globalID` (exact zeros

@@ -196,6 +196,7 @@ end
         @test_throws DimensionMismatch ShellCut(c0.nodes, c0.elements, c0.origin, c0.axis; part = ones(Int, n - 1))
         @test_throws ArgumentError ShellCut(c0.nodes, c0.elements, c0.origin, c0.axis; part = fill(2, n))     # gap: no part 1
         @test_throws ArgumentError ShellCut(c0.nodes, c0.elements, c0.origin, c0.axis; part = vcat(0, ones(Int, n - 1)))
+        @test_throws "at most 255" ShellCut(collect(1:2), collect(1:256), (0.0, 0.0, 0.0), (0.0, 1.0, 0.0); part = collect(1:256))
         cut = ShellCut(c0.nodes, c0.elements, c0.origin, c0.axis; part = [isodd(i) ? 1 : 2 for i in 1:n])
         f = factor_stiffness(m)
         basis = [AbstractLoad[AreaLoad(sh, 1.0)]]
@@ -205,6 +206,7 @@ end
         @test occursin("part outside 0:2", msg([RecoveryRow(:cut, 1, 1, 0.0, -1)], [cut]))
         @test occursin("not split", msg([RecoveryRow(:cut, 1, 1, 0.0, 1)], [c0]))
         @test occursin("part must be 0", msg([RecoveryRow(:u, 2, 3, 0.0, 1)], [cut]))
+        @test !occursin("part", msg([RecoveryRow(:cut, 2, 1, 0.0)], [cut]))            # a whole-cut row's message names no part
         @test msg([RecoveryRow(:cut, 1, k, 0.0, p) for k in 1:3 for p in 0:2], [cut]) == ""
     end
 end

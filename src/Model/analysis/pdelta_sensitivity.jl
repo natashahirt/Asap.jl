@@ -307,7 +307,7 @@ function _check_pdelta_rows(model::Model, rows::AbstractVector{RecoveryRow}, who
         row.quantity in _PDELTA_ROWS || throw(ArgumentError(
             "$who: row $r (:$(row.quantity)): only node, spring and frame-member rows are " *
             "defined on a P-Δ state (frames only, 0062 §5.2)."))
-        _check_row(model, model._freeDOFs, row, r, ShellCut[], who)
+        _check_row(model, model._freeDOFs, row, r, Int[], who)
     end
     return nothing
 end
