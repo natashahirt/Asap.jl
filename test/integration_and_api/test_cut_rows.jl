@@ -14,6 +14,10 @@ using Asap, Test, LinearAlgebra
 #      column of the per-cell unit basis (G-5): row = −(Σ loads on the side's elements +
 #      Σ reactions at the side's off-cut nodes), force and moment about O.
 #   C3 refusals.
+#   C4 parts (A-202, A-265): a cut split into three bands; each part's row against the sum
+#      Σ_{e ∈ p} Σ_{n ∈ cut ∩ e} w·(K_e u_e − f_e)_n written out here from `el.K`, u and
+#      p·area/3, and Σ_p row_p = the whole row.
+#   C5 part refusals (constructor and rows).
 # Tolerance: 1e-9 of the largest term (0037 §4: every `:cut` read closes statics to 1e-9).
 
 const _CR_TOL = 1e-9
@@ -135,5 +139,72 @@ end
         fx = factor_stiffness(m; exclude_shells = true)
         rm = recovery_map(m, fx, r1, basis; cuts = [cut])
         @test iszero(rm.R) && iszero(rm.C)
+    end
+    @testset "C4 parts: each band against its element sum, bands sum to the whole" begin
+        xs = [0.0, 0.7, 2.0, 3.1, 4.4, 5.2]; ys = [0.0, 0.9, 1.5, 2.6, 3.4, 5.0]
+        m, sh = _cr_plate(xs, ys, (x, y) -> x == 0.0 || y == 0.0)
+        a = 2.0
+        cells = [filter(s -> _cr_centroid(s)[2] < 2.6, sh), filter(s -> _cr_centroid(s)[2] > 2.6, sh)]
+        basis = cell_unit_basis(m, cells)
+        push!(basis, AbstractLoad[AreaLoad(sh, 3.0e3)])
+        for side in (:right, :left)
+            c0 = _cr_cut(m, sh, a, side)
+            band(e) = (y = _cr_centroid(m.shell_elements[e])[2]; y < 1.5 ? 1 : y < 3.4 ? 2 : 3)
+            cut = ShellCut(c0.nodes, c0.elements, c0.origin, c0.axis; part = band.(c0.elements))
+            rows = [RecoveryRow(:cut, 1, k, 0.0, p) for p in 0:3 for k in 1:3]
+            D, f, U = _cr_demands(m, rows, basis; cuts = [cut])
+            X = full_displacements(f, U)
+            # Σ_p row_p = row_0 (round-off), each column at its own scale (unit cells and 3 kPa).
+            for j in eachindex(basis)
+                @test maximum(abs, D[4:6, j] .+ D[7:9, j] .+ D[10:12, j] .- D[1:3, j]) <= _CR_TOL * maximum(abs, D[:, j])
+            end
+            # Each part against its element sum, built here.
+            iscut = falses(length(m.nodes)); iscut[cut.nodes] .= true
+            O = collect(cut.origin); ẑ = [0.0, 0.0, 1.0]; t = [0.0, 1.0, 0.0]; ν = cross(t, ẑ)
+            for p in 1:3, j in eachindex(basis)
+                scale = maximum(abs, D[:, j])
+                F = zeros(3); M = zeros(3)
+                for (i, e) in enumerate(cut.elements)
+                    cut.part[i] == p || continue
+                    s = m.shell_elements[e]
+                    Ku = s.K * X[s.globalID, j]
+                    for (q, nd) in enumerate(s.nodes)
+                        iscut[nd.nodeID] || continue
+                        fe = zeros(3)
+                        for load in basis[j]
+                            load isa AreaLoad && any(x -> x === s, load.shells) &&
+                                (fe .+= load.pressure * s.area / 3 .* collect(load.direction))
+                        end
+                        fn = Ku[6q - 5:6q - 3] .- fe
+                        F .+= fn; M .+= cross(collect(nd.position) .- O, fn) .+ Ku[6q - 2:6q]
+                    end
+                end
+                expect = [dot(F, ẑ), dot(M, t), dot(M, ν)]
+                @test maximum(abs, D[3p .+ (1:3), j] .- expect) <= _CR_TOL * scale
+                @test maximum(abs, D[3p .+ (1:3), j]) > 1e-3 * scale       # every band carries some
+            end
+            # part = 0 is today's row, bit for bit.
+            D0, _ = _cr_demands(m, _cr_rows(1), basis; cuts = [c0])
+            @test D[1:3, :] == D0
+        end
+    end
+
+    @testset "C5 part refusals" begin
+        m, sh = _cr_plate(0.0:1.0:4.0, 0.0:1.0:2.0, (x, y) -> x == 0.0)
+        c0 = _cr_cut(m, sh, 2.0, :right)
+        n = length(c0.elements)
+        @test_throws DimensionMismatch ShellCut(c0.nodes, c0.elements, c0.origin, c0.axis; part = ones(Int, n - 1))
+        @test_throws ArgumentError ShellCut(c0.nodes, c0.elements, c0.origin, c0.axis; part = fill(2, n))     # gap: no part 1
+        @test_throws ArgumentError ShellCut(c0.nodes, c0.elements, c0.origin, c0.axis; part = vcat(0, ones(Int, n - 1)))
+        cut = ShellCut(c0.nodes, c0.elements, c0.origin, c0.axis; part = [isodd(i) ? 1 : 2 for i in 1:n])
+        f = factor_stiffness(m)
+        basis = [AbstractLoad[AreaLoad(sh, 1.0)]]
+        msg(rows, cuts) = try recovery_map(m, f, rows, basis; cuts); "" catch e
+            e isa ArgumentError ? e.msg : rethrow() end
+        @test occursin("part outside 0:2", msg([RecoveryRow(:cut, 1, 1, 0.0, 3)], [cut]))
+        @test occursin("part outside 0:2", msg([RecoveryRow(:cut, 1, 1, 0.0, -1)], [cut]))
+        @test occursin("not split", msg([RecoveryRow(:cut, 1, 1, 0.0, 1)], [c0]))
+        @test occursin("part must be 0", msg([RecoveryRow(:u, 2, 3, 0.0, 1)], [cut]))
+        @test msg([RecoveryRow(:cut, 1, k, 0.0, p) for k in 1:3 for p in 0:2], [cut]) == ""
     end
 end
