@@ -288,6 +288,8 @@ const _FD_FIX = Dict{String, Tuple{NamedTuple, Function}}(
         rows = [RecoveryRow(:My, 1, 0, 0.5), RecoveryRow(:reaction, 1, 1, 0.0)]
         _fd_obs(_fd_try(() -> (rm = recovery_map(m, f, rows, basis; kw...); (rm.R, rm.C))))
     end),
+    "wall_panel(p1, p2, levels, section)" => ((divisions = 2, rows = 2),
+        kw -> _fd_obs(wall_panel((0.0, 0.0), (2.0, 0.0), [0.0, 1.0], _FD_SHSEC; kw...))),
     "footprint_links(shells, column, outline)" => ((;), kw -> begin
         corners = [Node([x, y, 0.0], :pinned) for (x, y) in ((0.0, 0.0), (3.0, 0.0), (3.0, 3.0), (0.0, 3.0))]
         col = Node([1.5, 1.5, 0.0], :free)
@@ -500,6 +502,8 @@ const _FD_ALT = Dict{Tuple, Any}(
     ("recovery_map(model, f, rows, basis)", :cuts) => [ShellCut([1, 2], Int[], (0.0, 0.0, 0.0), (0.0, 1.0, 0.0))],
     ("recovery_map(model, f, rows, basis)", :geometric_stiffness) => sparse([1, 7], [7, 1], [1.0e3, 1.0e3], 60, 60),   # the portal: the base u_x to node 2's
     ("footprint_links(shells, column, outline)", :id) => :other,
+    ("wall_panel(p1, p2, levels, section)", :lines) => [0.5],
+    ("wall_panel(p1, p2, levels, section)", :nodes) => [Node([0.0, 0.0, z], :fixed) for z in (0.0, 0.5, 1.0)],
     ("region_cut(model, shells, regions, tri, id, edges)", :loop) => 2,
     ("region_cut(model, shells, regions, tri, id, edges)", :origin) => (0.0, 0.0, 0.0),
     ("region_cut(model, shells, regions, tri, id, edges)", :axis) => (0.0, 1.0, 0.0),

@@ -1,0 +1,16 @@
+# Named changes between 88991ac (Asap 1.4.0 + two speed commits, the menegroth main pin) and
+# claude/m3-g1-wall-mesher (M3 spec G-1, 1 Jan 2027).
+#
+# Surface (snapshot/surface.jl, regenerated): one export added, nothing removed or changed.
+#   + wall_panel(p1::Tuple{Real, Real}, p2::Tuple{Real, Real}, levels::AbstractVector{<:Real},
+#                section::ShellSection; divisions::Integer, lines::AbstractVector{<:Real},
+#                nodes::AbstractVector{Node}, rows::Integer)
+#     divisions and rows are required keywords (the production density waits on decision S5);
+#     lines = Float64[] and nodes = Node[] are pinned in snapshot/defaults.jl.
+#
+# Results: no leaf changes expected. The change adds one function (appended to
+# src/Elements/shell/meshing/structured_mesh.jl, reusing _t3blockx unchanged) and its export;
+# no existing code path is edited. The bitwise snapshot (snapshot/run.sh) was not run on this
+# branch.
+#
+# leaf   max|Δ|/max|x|   rule = value

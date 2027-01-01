@@ -70,6 +70,7 @@ empty!(REFERENCE_ROWS)   # 0023 D164b: the published-reference rows of this run
             include("elements/shell/test_shell_geometry_update.jl")   # A-61 A0
             include("elements/shell/test_shell_shape_check.jl")       # A-61 A1
             include("elements/shell/test_mesh_near_coincident.jl")
+            include("elements/shell/test_wall_panel.jl")              # M3 G-1: vertical wall panels
         end
         if tier(:guard)
             include("element_stiffness/test_released_stiffness.jl")

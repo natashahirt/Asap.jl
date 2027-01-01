@@ -100,6 +100,7 @@
         "strip_split_tangent",
         "unreduced_chord_geometric_stiffness",
         "update!",
+        "wall_panel",
         "zone_map",
     ],
     types = Dict{String, String}(
@@ -261,6 +262,7 @@
         "strip_split_tangent" => ["strip_split_tangent(split::TributarySplit, outline::Vector{Tuple{Float64, Float64}}, doutline::Vector{Tuple{Float64, Float64}}, beams::AbstractVector{<:Union{Nothing, FrameElement}}, axes::Vector{Tuple{Float64, Float64}}, edge_types::AbstractVector{Symbol}; dend_moments::Union{Nothing, Vector{Vector{Tuple{Float64, Float64}}}}, dholes::Vector{Vector{Tuple{Float64, Float64}}}, end_moments::Union{Nothing, Vector{Vector{Tuple{Float64, Float64}}}}, envelope::Bool, holes::Vector{Vector{Tuple{Float64, Float64}}}, nodes)"],
         "unreduced_chord_geometric_stiffness" => ["unreduced_chord_geometric_stiffness(model::Model, elements::AbstractVector{<:FrameElement}, N::AbstractVector{<:Real})"],
         "update!" => ["update!(model::Model; geometry::Bool, loads_only::Bool, values_only::Bool)"],
+        "wall_panel" => ["wall_panel(p1::Tuple{Real, Real}, p2::Tuple{Real, Real}, levels::AbstractVector{<:Real}, section::ShellSection; divisions::Integer, lines::AbstractVector{<:Real}, nodes::AbstractVector{Node}, rows::Integer)"],
         "zone_map" => ["zone_map(shells::AbstractVector{ShellTri3}, centre, loops::Vector{Vector{Tuple{Float64, Float64}}}; direction, free::AbstractVector{<:Integer}, id::Symbol, seams::AbstractVector{<:Integer})"],
     ),
     constants = Dict{String, String}(

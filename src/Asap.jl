@@ -125,7 +125,7 @@ include("Model/analysis/pdelta_sensitivity.jl")   # after recovery_map: its dema
 export Section, ShellSection, Node, fixnode!, FrameElement, Element, element_release, Spring, add_springs!
 export RigidLink, diaphragm_links, footprint_links, ShellElement, ShellTri3
 # Meshing
-export Shell, ShellPatch, ShellRegion, region_triangles, remesh_region
+export Shell, ShellPatch, ShellRegion, region_triangles, remesh_region, wall_panel   # wall_panel: M3 spec G-1
 # Column-zone move (0037 D219, A-191; 0067 U-c, user 25 Dec 2026)
 export ZoneMap, zone_map, move_zones!
 # Loads and tributary
