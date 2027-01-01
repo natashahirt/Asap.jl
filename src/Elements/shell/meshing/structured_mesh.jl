@@ -163,7 +163,11 @@ S5).
 line of a panel meshed before, core nodes): each must lie on the panel's plane at a grid
 station, within `_GEOM_RTOL` times the panel diagonal, or the call throws naming it; it is
 then used at that station as it is (its DOFs are not changed). A node is never merged by
-proximity: two panels share a junction only through `nodes`.
+proximity: two panels share a junction only through `nodes`. An end or `lines` station that
+receives any caller node must receive one at every elevation `z`, or the call throws naming
+the station (a partial junction would leave coincident, unconnected nodes). Frames, springs
+and links other than diaphragm ties attach only to nodes passed in `nodes`: a created node
+holds θ_x and θ_y, which would ground a frame's end rotations.
 
 **DOFs of the nodes it creates.** A membrane gives no stiffness to rotations or to the
 out-of-plane translation (spec §1.1 rule 4):
@@ -172,13 +176,13 @@ out-of-plane translation (spec §1.1 rule 4):
   bottom line) and held elsewhere;
 - the translation along `n` is free on the level lines, on the two end lines and on the
   `lines` stations (where another panel can engage it), and held elsewhere.
+A panel not parallel to global X or Y is refused: holds act along global axes only (spec §1.1
+rule 5).
 The panel adds no supports: the caller holds the bottom line (or ties it) and ties each
 floor line. A free panel end, or a `lines` station that nothing engages, is left free and
 is a mechanism, so the solve refuses it.
 
-**Material.** `section` is used as given. No cracked-section factor is applied here
-(ACI 318-19 Table 6.6.3.1.1(a) factors differ for flexure, axial and shear and cannot be
-one modulus; legacy defect, plan decision P2): a caller scales the section.
+**Material.** `section` is used as given; stiffness factors are the caller's (proposal 0110, decision P2).
 
 Returns
 - `shells`: the elements, `:wall`;
@@ -230,6 +234,10 @@ function wall_panel(p1::Tuple{Real, Real}, p2::Tuple{Real, Real}, levels::Abstra
 
     e1 = ((x2 - x1) / L, (y2 - y1) / L, 0.0)
     nrm = (e1[2], -e1[1], 0.0)                   # e₁ × Z
+    free_n = abs(nrm[1]) >= abs(nrm[2]) ? 1 : 2  # n is ±X (a wall along Y) or ±Y (along X)
+    abs(nrm[3 - free_n]) <= tol / L || throw(ArgumentError(
+        "wall_panel: the panel $(p1)–$(p2) m is not parallel to global X or Y; its out-of-plane " *
+        "translation cannot be held on global axes (spec §1.1 rule 5)."))
     ns, nz = length(s), length(z)
     grid = Matrix{Union{Nothing, Node}}(nothing, ns, nz)
 
@@ -251,16 +259,20 @@ function wall_panel(p1::Tuple{Real, Real}, p2::Tuple{Real, Real}, levels::Abstra
     # The rest, with the DOF rule of the docstring
     onlevel = [any(==(zz), lv) for zz in z]
     online = [i == 1 || i == ns || any(a -> abs(a - s[i]) <= tol, lines) for i in 1:ns]
-    free_n = abs(nrm[1]) >= abs(nrm[2]) ? 1 : 2            # n is ±X or ±Y for a wall along Y or X
+    for i in 1:ns
+        online[i] || continue
+        given = count(!isnothing, view(grid, i, :))
+        (given == 0 || given == nz) || throw(ArgumentError(
+            "wall_panel: the station $(s[i]) m along the panel $(p1)–$(p2) m (an end or a `lines` " *
+            "station) receives caller nodes at $given of its $nz elevations; a junction passes " *
+            "one node at every elevation $z."))
+    end
     for j in 1:nz, i in 1:ns
         grid[i, j] === nothing || continue
         x = s[i] == L ? x2 : x1 + (x2 - x1) * (s[i] / L)
         y = s[i] == L ? y2 : y1 + (y2 - y1) * (s[i] / L)
         dof = (true, true, true, false, false, onlevel[j])
         if !(onlevel[j] || online[i])
-            abs(nrm[3 - free_n]) <= tol / L || throw(ArgumentError(
-                "wall_panel: the panel $(p1)–$(p2) m is not parallel to global X or Y; its out-of-plane " *
-                "translation cannot be held on global axes (spec §1.1 rule 5)."))
             dof = free_n == 1 ? (false, true, true, false, false, false) : (true, false, true, false, false, false)
         end
         grid[i, j] = Node([x, y, z[j]], dof; id = :wall)

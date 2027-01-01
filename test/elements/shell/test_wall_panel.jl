@@ -92,6 +92,13 @@ using Asap
         @test_throws ArgumentError wall_panel((0.0, 0.0), (6.0, 0.0), levels, sec; divisions = 0, rows = 1)
         @test_throws ArgumentError wall_panel((0.0, 0.0), (6.0, 0.0), levels, sec; divisions = 2, rows = 1, lines = [6.0])
         @test_throws ArgumentError wall_panel((0.0, 0.0), (6.0, 3.0), levels, sec; divisions = 2, rows = 2)   # skewed
+        # rule 5 holds with no interior node at all (critic G-1: checked up front)
+        @test_throws ArgumentError wall_panel((0.0, 0.0), (6.0, 3.0), levels, sec; divisions = 1, rows = 1)
+        # a passed node keeps its own DOFs (rule 4: a frame end attaches there)
+        odd = (true, false, true, true, false, true)
+        line = [Node([6.0, 0.0, zz], odd; id = :given) for zz in p.z]
+        pg = wall_panel((0.0, 0.0), (6.0, 0.0), levels, sec; divisions = 4, rows = 2, nodes = line)
+        @test all(j -> pg.grid[end, j] === line[j] && line[j].dof == odd, 1:7)
     end
 
     # T-1a: two panels at a junction share every junction node, by count and identity
@@ -108,6 +115,15 @@ using Asap
         w = wall_panel((2.5, 4.0), (2.5, 0.0), levels, sec; divisions = 3, rows = 2, nodes = f.grid[i, :])
         @test length(intersect(nodeset(f.shells), nodeset(w.shells))) == 7
         @test all(j -> w.grid[1, j] === f.grid[i, j], 1:7)
+        # a partial junction is refused, naming the station: one level node left out (the
+        # diaphragm would tie u_x, u_y, θz of the duplicate and hide the vertical split), or an
+        # intermediate one
+        for k in (3, 2)
+            part = a.grid[end, setdiff(1:7, k)]
+            @test_throws ArgumentError wall_panel((6.0, 0.0), (6.0, 4.0), levels, sec; divisions = 4, rows = 2, nodes = part)
+        end
+        @test_throws ArgumentError wall_panel((0.0, 4.0), (6.0, 4.0), levels, sec; divisions = 4, rows = 2, lines = [2.5],
+                                              nodes = w.grid[1, 1:6])
         # a given node 1 mm off the junction line is refused, not merged or duplicated
         off = [Node([n.position[1], n.position[2] + 1e-3, n.position[3]], n.dof) for n in a.grid[end, :]]
         @test_throws ArgumentError wall_panel((6.0, 0.0), (6.0, 4.0), levels, sec; divisions = 4, rows = 2, nodes = off)
@@ -147,15 +163,22 @@ using Asap
     # +Z), so N_xy > 0 with the mean N_xy·L = H; along e₁ = −X the same load gives N_xy < 0.
     @testset "T-1b: sign of N_xy under a known in-plane shear" begin
         H = 1.0e6
-        for (a, b, sgn) in (((0.0, 0.0), (4.0, 0.0), 1.0), ((4.0, 0.0), (0.0, 0.0), -1.0),
-                            ((0.0, 0.0), (0.0, 4.0), 1.0))
-            p = wall_panel(a, b, [0.0, 4.0], sec; divisions = 8, rows = 8)
+        # the isotropic section, and the user's one-ply orthotropic wall section (proposal 0110,
+        # ENGINEERING JUDGMENT): E1 = E2 = k E_c, G12 = 0.4 E_c, ν12 = 0.2; k = 0.7 here (the
+        # sign and the mean do not depend on it)
+        Ec, k = 30.0e9, 0.7
+        ortho = ShellSection([(; t = 0.3, E1 = k * Ec, E2 = k * Ec, G12 = 0.4 * Ec, ν12 = 0.2, θ = 0.0, ρ = 0.0)])
+        for s1 in (sec, ortho),
+            (a, b, sgn) in (((0.0, 0.0), (4.0, 0.0), 1.0), ((4.0, 0.0), (0.0, 0.0), -1.0),
+                            ((0.0, 0.0), (0.0, 4.0), 1.0), ((0.0, 4.0), (0.0, 0.0), -1.0))
+            p = wall_panel(a, b, [0.0, 4.0], s1; divisions = 8, rows = 8)
             hold_end!(p, 1, [0.0, 4.0]); hold_end!(p, 9, [0.0, 4.0])
             along_x = a[2] == b[2]
             model, ms = tied_model([p], [0.0, 4.0]; xy = ((a[1] + b[1]) / 2, (a[2] + b[2]) / 2),
                                    mdofs = along_x ? (true, false, false, false, false, false) :
                                                      (false, true, false, false, false, false))
             f = factor_stiffness(model)
+            # the shear along +X (a wall along X) or +Y (along Y): +H along e₁ when sgn = 1
             basis = [AbstractLoad[NodeForce(ms[1], along_x ? [H, 0.0, 0.0] : [0.0, H, 0.0])]]
             U = solve(f, load_matrix(model, f, basis))
             # elements of the two rows at mid-height (z in 1.5 … 2.5 m), away from base and top
@@ -170,6 +193,54 @@ using Asap
         end
     end
 
+    # Rule 4: a column ending on a wall node passed in `nodes` keeps its end rotations. A
+    # one-storey wall (z = 3.5 … 7 m) spans as a deep beam between two columns from the ground;
+    # the column tops are the wall's bottom corners, passed in (with their end lines) with all
+    # DOFs free. Oracle: the
+    # same structure with the corners created by the mesher and then freed by hand. Under a
+    # master shear the column tops rotate (θ_y); holding them would stiffen the frame.
+    @testset "rule 4: a column on a passed node is not grounded" begin
+        lv2 = [3.5, 7.0]
+        col = Section(; A = 0.36, E = 30.0e9, G = 12.5e9, Iz = 0.0108, Iy = 0.0108, J = 0.018, ρ = 0.0)
+        function frame_wall(pass)
+            c1 = Node([0.0, 0.0, 3.5], :free; id = :coltop)
+            c2 = Node([6.0, 0.0, 3.5], :free; id = :coltop)
+            # a passed end line is whole (partial junctions are refused): the column top, then
+            # the wall's own end nodes above it, with the DOFs the mesher would give them
+            endline(c, x) = [c, Node([x, 0.0, 5.25], (true, false, true, false, false, false)),
+                             Node([x, 0.0, 7.0], (true, true, true, false, false, true))]
+            p = pass ? wall_panel((0.0, 0.0), (6.0, 0.0), lv2, sec; divisions = 4, rows = 2,
+                                  nodes = [endline(c1, 0.0); endline(c2, 6.0)]) :
+                       wall_panel((0.0, 0.0), (6.0, 0.0), lv2, sec; divisions = 4, rows = 2)
+            if !pass
+                c1, c2 = p.grid[1, 1], p.grid[end, 1]
+                c1.dof = c2.dof = (true, true, true, true, true, true)
+            end
+            hold_end!(p, 1, lv2); hold_end!(p, size(p.grid, 1), lv2)
+            b1, b2 = Node([0.0, 0.0, 0.0], :fixed), Node([6.0, 0.0, 0.0], :fixed)
+            els = [Element(b1, c1, col), Element(b2, c2, col)]
+            mdof = (true, false, false, false, false, false)
+            m0 = Node([3.0, 0.0, 3.5], mdof; id = :master)
+            m1 = Node([3.0, 0.0, 7.0], mdof; id = :master)
+            nodes = [unique(vec(p.grid)); b1; b2; m0; m1]
+            model = Model(nodes, els, p.shells, AbstractLoad[])
+            process!(model)
+            append!(model.links, diaphragm_links(model, m0, collect(p.base)))
+            append!(model.links, diaphragm_links(model, m1, collect(p.floors[1])))
+            update!(model; values_only = true)
+            f = factor_stiffness(model)
+            basis = [AbstractLoad[NodeForce(m1, [1.0e6, 0.0, 0.0])]]
+            u = full_displacements(f, solve(f, load_matrix(model, f, basis)))[:, 1]
+            return u[m1.globalID[1]], u[c1.globalID[5]], c1.dof
+        end
+        dp, θp, dofp = frame_wall(true)
+        do_, θo, _ = frame_wall(false)
+        @test dofp == (true, true, true, true, true, true)
+        @test abs(θp) > 0
+        @test isapprox(dp, do_; rtol = 1e-10)
+        @test isapprox(θp, θo; rtol = 1e-10)
+    end
+
     # T-1c: the CST membrane locks in in-plane bending, so the mesh density is a gate. A
     # 6 m × 28 m cantilever wall (8 storeys of 3.5 m, t = 0.3 m, E = 30 GPa, ν = 0.2), base
     # fixed, every floor line tied to its master, a tip shear P at the top master; tip drift
@@ -178,7 +249,11 @@ using Asap
     # CANDIDATE production density (decision S5, tolerance proposed 2 % on tip drift, not yet
     # set by the user): element edges about Lw/24 in both directions (24 divisions along the
     # wall, 14 rows per storey). G-0 study (side-session note m3-g0-benchmark.md): −1.43 %
-    # here; 16 divisions (9 rows) give −2.12 %, outside 2 %, so the next coarser density fails.
+    # here, of which about 0.9 % is the model, not the mesh (Poisson restraint from the floor
+    # ties and the fixed base: the converged model is −0.91 % from Timoshenko) and about 0.5 %
+    # is mesh (−0.52 % from the Richardson limit). 16 divisions (9 rows) give −2.12 %. The
+    # assertion that the coarser density fails encodes a tolerance the user has not set yet
+    # (0110 Q2): it changes with that decision.
     @testset "T-1c: CST convergence at the candidate production density" begin
         Lw, t, ns, P = 6.0, 0.3, 8, 1.0e6
         E, ν = 30.0e9, 0.2
