@@ -24,4 +24,4 @@ removed = []
 "eigen/modal_analysis(10, 8k)" = 139                 # 35463–35602 over 4 processes, paired runs on the Mac (31 Dec 2026)
 "eigen/solve_buckling!(6, 8k)" = 3                   # 6455963–6455966 (README, eigen group)
 "eigen/critical_load_factor(8k)" = 3                 # 504661–504664 over 5 processes (0066 T12); 1466005 with 2b and the SSIDS scaling
-"eigen/solve_buckling!(σ, 6, 49k)" = 45              # 377781–377826 over 5 processes
+"eigen/solve_buckling!(σ, 6, 49k)" = 264             # 377759–378023: 377759/377762 base on two Engaging gates, 377803–378023 in one Mac process (user, 1 Jan 2027)
