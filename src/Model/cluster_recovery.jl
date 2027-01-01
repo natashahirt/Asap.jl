@@ -75,8 +75,8 @@ end
 
 """Whether `u` is `model.u` and `post_process!` found no member flagged at it in the model's
 current state (0107 §3): a call at that `u` then needs no β pass (it gives the same answer)."""
-_known_unflagged(model::Model, u) = u === model.u && model._u_generation > 0 &&
-    model._unflagged == (model._u_generation, _counts(model._log))
+_known_unflagged(model::Model, u) = u === model.u &&
+    model._unflagged == (model._u_generation, _counts(model._log))   # written at a generation > 0
 
 """What `post_process!` writes into `model._recovery` (0107 §3–§4): `nothing` unless a member
 flags. `f`: the factor of `u` (`nothing`: factored here, only when a member flags)."""

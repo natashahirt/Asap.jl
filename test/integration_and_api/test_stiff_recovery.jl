@@ -714,6 +714,36 @@ _sr_end(f, q) = q === :P ? -f[1] : q === :Vy ? f[2] : q === :Vz ? f[3] : q === :
         @info "0107 T-edit" e_
     end
 
+    @testset "T-shortcut: the unflagged mark skips only the u it was found at (critic, 5a1f8bf)" begin
+        set_E!(m, k) = (m.frame_elements[1].section = Section(; A = 1e-2, E = 2e11 * k, G = 7.7e10 * k,
+                                                              Iz = 1e-4, Iy = 1e-4, J = 1e-4, ρ = 0.0))
+        # M50: solved unflagged, then an edit that flags the stub and update!, no re-solve: the
+        # mark's edit counts no longer match, so the map runs the β pass and recovers.
+        m = _sr_P(1e-4)
+        set_E!(m, 1e-4); update!(m; values_only = true); Asap._first_order_state!(m, "test")
+        @test isempty(Asap._recovery_clusters(m)) && Asap._known_unflagged(m, m.u)
+        set_E!(m, 1e-2); update!(m; values_only = true)
+        @test recovery_map(m, factor_stiffness(m), _sr_rows(m), [m.loads])._clusters == [[1]]
+        # M51: own loads unflagged; a single other column (lateral only) flags the stub.
+        m = _sr_P(1e-4)
+        set_E!(m, 1e-3); update!(m; values_only = true); Asap._first_order_state!(m, "test")
+        @test Asap._known_unflagged(m, m.u)
+        lat = Asap.AbstractLoad[NodeForce(m.nodes[3], [1e4, 0.0, 0.0])]
+        @test recovery_map(m, factor_stiffness(m), _sr_rows(m), [lat])._clusters == [[1]]
+        # M52: a shear wall keeps the stub unflagged at u; the exclude_shells factor's U is the
+        # bare portal's, where it flags.
+        m = _sr_P(1e-4)
+        ns = m.nodes
+        ws = ShellSection(; t = 0.2, E = 3e10, ν = 0.2, ρ = 0.0)
+        w = Model(ns, collect(m.frame_elements),
+                  ShellTri3[ShellTri3((ns[2], ns[4], ns[3]), ws; membrane_only = true),
+                            ShellTri3((ns[2], ns[5], ns[4]), ws; membrane_only = true)], collect(m.loads))
+        Asap._first_order_state!(w, "test")
+        @test isempty(Asap._recovery_clusters(w)) && Asap._known_unflagged(w, w.u)
+        fe = factor_stiffness(w; exclude_shells = true)
+        @test recovery_map(w, fe, _sr_rows(w), [w.loads])._clusters == [[1]]
+    end
+
     @testset "T11: derivatives on P at 5e-7 against 512-bit central differences" begin
         m = _sr_P(5e-7)
         st, pt, cn, ld = m.frame_elements[1], m.nodes[2], m.nodes[3], m.loads[1]
