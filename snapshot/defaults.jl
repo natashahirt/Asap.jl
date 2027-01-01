@@ -160,6 +160,8 @@
         ("factor_stiffness(model)", :geometric_stiffness, nothing, :keyword),
         ("factor_stiffness(model)", :exclude_shells, false, :keyword),
         ("refactor!(f, model)", :geometric_stiffness, nothing, :keyword),
+        ("RecoveryRow(quantity, target, k, ξ)", :part, 0, :positional),
+        ("ShellCut(nodes, elements, origin, axis)", :part, nothing, :keyword),
         ("recovery_map(model, f, rows, basis)", :cuts, Asap.ShellCut[], :keyword),
         ("recovery_map(model, f, rows, basis)", :geometric_stiffness, nothing, :keyword),
         ("footprint_links(shells, column, outline)", :id, :footprint, :keyword),
