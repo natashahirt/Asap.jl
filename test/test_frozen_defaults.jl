@@ -228,6 +228,12 @@ const _FD_FIX = Dict{String, Tuple{NamedTuple, Function}}(
         kw -> _fd_obs(_fd_try(() -> Shell(_fd_corners(), 2, _FD_SHSEC; kw...)))),
     "Shell(corners, section)" => ((edge_support_type = :pinned, n = 2),
         kw -> _fd_obs(_fd_try(() -> Shell(_fd_corners(), _FD_SHSEC; kw...)))),
+    "remesh_region(chain, section)" => ((target_edge_length = 0.25, min_angle = deg2rad(20)), kw -> begin
+        ps = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]   # unit square, 0.25 m chain segments
+        chain = [Node([a[1] + k / 4 * (b[1] - a[1]), a[2] + k / 4 * (b[2] - a[2]), 0.0], :free)
+                 for (a, b) in zip(ps, circshift(ps, -1)) for k in 0:3]
+        _fd_obs(_fd_try(() -> remesh_region(push!(chain, chain[1]), _FD_SHSEC; kw...)))
+    end),
     "strip_split(outline, beams, axes, edge_types, pressure)" => ((;), kw -> begin
         xy, beams, ax, types, _ = _fd_strip()
         _fd_obs(_fd_try(() -> strip_split(xy, beams, ax, types, 4.0e3; kw...)))
@@ -459,6 +465,13 @@ const _FD_ALT = Dict{Tuple, Any}(
     ("Shell(corners, section)", :mesh_density_warn_shortest_side_m) => :no_alt,   # read only by the mesh-density @warn: no result
     ("Shell(corners, section)", :material_axis) => (0.0, 1.0, 0.0),
     ("Shell(corners, section)", :reference_normal) => (0.0, 0.0, -1.0),
+    ("remesh_region(chain, section)", :patches) => [ShellPatch(_FD_SQ, _FD_SHSEC)],
+    ("remesh_region(chain, section)", :regions) => [ShellRegion(_FD_SQ; id = :r, family = :f)],
+    ("remesh_region(chain, section)", :constrained_lines) => [[(0.0, 0.25), (1.0, 0.75)]],   # off the grid lines
+    ("remesh_region(chain, section)", :interior_nodes) => [Node([0.55, 0.45, 0.0], :free)],
+    ("remesh_region(chain, section)", :id) => :other,
+    ("remesh_region(chain, section)", :material_axis) => (0.0, 1.0, 0.0),
+    ("remesh_region(chain, section)", :reference_normal) => (0.0, 0.0, -1.0),
     ("strip_split(outline, beams, axes, edge_types, pressure)", :holes) => [[(1.0, 1.0), (2.0, 1.0), (2.0, 2.0)]],
     ("strip_split(outline, beams, axes, edge_types, pressure)", :end_moments) => _FD_EM,
     ("strip_split(outline, beams, axes, edge_types, pressure)", :envelope) => true,     # without end_moments: throws
