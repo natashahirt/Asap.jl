@@ -730,14 +730,34 @@ _sr_end(f, q) = q === :P ? -f[1] : q === :Vy ? f[2] : q === :Vz ? f[3] : q === :
         ref = _sr_ref(m)
         fmax = maximum(norm, ref.f)
         for (r, row) in enumerate(rm.rows)
-            row.quantity === :reaction && continue
-            el = m.frame_elements[row.target]
-            v = _sr_rowval(m, row, el.R' * ref.f[row.target] - el.Q)
+            v = row.quantity === :reaction ?
+                ref.R[findfirst(==(m.nodes[row.target].globalID[row.k]), m._fixedDOFs)] :
+                _sr_rowval(m, row, m.frame_elements[row.target].R' * ref.f[row.target] - m.frame_elements[row.target].Q)
             @test abs(D[r] - v) <= 1e-8 * fmax
         end
         # the stub's axial force is the 2 kN, not in R·U alone
         r = findfirst(row -> row.target == 1 && row.quantity === :P && row.ξ == 0.5, rm.rows)
         @test abs(D[r]) > 1e3 && abs((getfield(rm, :R) * U)[r]) < 1.0
+        # link rows (M55): PL2's stub between two slaves of the pinned master 1, loaded at its
+        # top slave 3; the link force at 3 is ((S u) − F) there, from the 512-bit statics
+        P6 = copy(_SR_P6); P6[7] = 1e3; P6[8] = -2e3
+        m = _sr_model([(0.0, 0.0), (_SR_XM, 0.0), (_SR_XM, 2e-6), (_SR_XM, 3.0), (6.0, 3.0), (6.0, 0.0)],
+                      [(2, 3), (3, 4), (4, 5), (5, 6)], [1, 2, 16, 17], P6; links = [(1, 2), (1, 3)], free6 = [2, 3])
+        f = factor_stiffness(m)
+        rows = [RecoveryRow(:link_force, l, k, 0.0) for l in 1:2 for k in (1, 3)]
+        rm = recovery_map(m, f, rows, [m.loads])
+        @test rm._clusters == [[1]]
+        D = demands!(zeros(length(rows), 1), rm, f, solve(f, load_matrix(m, f, [m.loads])))
+        ref = _sr_ref(m)
+        F = m._P .- m._Pf
+        for (r, row) in enumerate(rows)
+            d = m.links[row.target].nodeB.globalID[row.k]
+            v = -F[d]
+            for (e, el) in enumerate(m.frame_elements), (i, g) in enumerate(el.globalID)
+                g == d && (v += (el.R' * ref.f[e] - el.Q)[i])
+            end
+            @test abs(D[r] - v) <= 1e-8 * maximum(abs, F)
+        end
     end
 
     @testset "T-shortcut: the unflagged mark skips only the u it was found at (critic, 5a1f8bf)" begin
