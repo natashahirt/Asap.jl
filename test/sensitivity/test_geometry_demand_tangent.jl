@@ -478,7 +478,9 @@ end
 # rebuilt indeterminate plate (fixed on x = 0 and y = 0), every shell quantity in the
 # material frame (A-497), both sides of a cut at x = 2, reactions; per-cell unit basis plus a
 # full-floor AreaLoad. Node `k` moves by t·moves[k]; elements in `thick` by t·(dt, dE);
-# the full-floor pressure by t·dp. Each row kind is checked at its own scale.
+# the full-floor pressure by t·dp. Each row kind is checked at its own scale. Cut 3 is the
+# right side split into bands y < 1.5, 1.5–3.4, > 3.4 (parts, A-202/A-265): its part rows
+# against central differences too, and their tangents sum to the whole right side's.
 const _GP_XS = [0.0, 0.7, 2.0, 3.1, 4.4, 5.2]
 const _GP_YS = [0.0, 0.9, 1.5, 2.6, 3.4, 5.0]
 # A cut row sums element forces K_e·u_e far larger than the row (they cancel across the
@@ -505,8 +507,11 @@ function _gp_plate(t = 0.0; moves = Dict{Int, NTuple{3, Float64}}(), thick = Int
     xs0 = [_GP_XS[i] for i in 1:nx, j in eachindex(_GP_YS)]                 # undeformed, for the cut
     cutn = findall(==(2.0), vec(xs0))
     side(right) = [e for (e, s) in enumerate(sh) if (sum(xs0[findfirst(x -> x === n, m.nodes)] for n in s.nodes) / 3 > 2.0) == right]
+    band(e) = (y = sum(_GP_YS[(findfirst(x -> x === n, m.nodes) - 1) ÷ nx + 1] for n in sh[e].nodes) / 3;
+               y < 1.5 ? 1 : y < 3.4 ? 2 : 3)
     cuts = [ShellCut(cutn, side(true), (2.0, 0.0, 0.0), (0.0, 1.0, 0.0)),
-            ShellCut(cutn, side(false), (2.0, 0.0, 0.0), (0.0, 1.0, 0.0))]
+            ShellCut(cutn, side(false), (2.0, 0.0, 0.0), (0.0, 1.0, 0.0)),
+            ShellCut(cutn, side(true), (2.0, 0.0, 0.0), (0.0, 1.0, 0.0); part = band.(side(true)))]
     cells = [filter(s -> cent(s)[2] < 2.6, sh), filter(s -> cent(s)[2] > 2.6, sh)]
     basis = cell_unit_basis(m, cells)
     push!(basis, AbstractLoad[AreaLoad(sh, 3.0e3 + t * dp)])
@@ -515,6 +520,7 @@ function _gp_plate(t = 0.0; moves = Dict{Int, NTuple{3, Float64}}(), thick = Int
         push!(rows, RecoveryRow(q, e, 0, 0.0))
     end
     append!(rows, [RecoveryRow(:cut, c, k, 0.0) for c in 1:2 for k in 1:3])
+    append!(rows, [RecoveryRow(:cut, 3, k, 0.0, p) for p in 1:3 for k in 1:3])
     append!(rows, [RecoveryRow(:reaction, i, k, 0.0) for i in (2, 8, 13) for k in 1:6
                    if !m.nodes[i].dof[k]])
     return m, basis, rows, cuts
@@ -551,11 +557,16 @@ end
         @test _gm_close(dU[:, :, 1], dU_fd, U)
         Dp, Dm = _gp_D(_GP_H; kw...), _gp_D(-_GP_H; kw...)
         fd = (Dp .- Dm) ./ 2_GP_H
-        for kind in (r -> r.quantity in Asap._SHELL_ROWS, r -> r.quantity === :cut, r -> r.quantity === :reaction)
+        for kind in (r -> r.quantity in Asap._SHELL_ROWS, r -> r.quantity === :cut && r.part == 0,
+                     r -> r.part > 0, r -> r.quantity === :reaction)
             sel = findall(kind, rows)
             @test maximum(abs, fd[sel, :]) > 1e-6 * maximum(abs, Dp[sel, :])
             @test _gm_close(dD[sel, :], fd[sel, :], Dp[sel, :])
         end
+        whole = findall(r -> r.quantity === :cut && r.target == 1, rows)
+        parts = [findall(r -> r.part == p, rows) for p in 1:3]
+        @test maximum(abs, dD[parts[1], :] .+ dD[parts[2], :] .+ dD[parts[3], :] .- dD[whole, :]) <=
+              1e-9 * maximum(abs, dD[vcat(parts...), :])
         W = reshape(cos.(1:length(rm.C)), size(rm.C))
         @test demand_adjoint(m, f, rm, U, W, basis, seeds)[1] ≈ sum(W .* dD) rtol = 1e-10
     end

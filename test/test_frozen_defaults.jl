@@ -280,6 +280,9 @@ const _FD_FIX = Dict{String, Tuple{NamedTuple, Function}}(
         r = _fd_try(() -> refactor!(f, m; kw...))
         _fd_obs(r isa Exception ? r : (f.has_geometric, solve(f, load_matrix(m, f, [AbstractLoad[m.loads...]]))))
     end),
+    "RecoveryRow(quantity, target, k, ξ)" => ((;), kw -> _fd_obs(RecoveryRow(:cut, 1, 2, 0.0; kw...))),
+    "ShellCut(nodes, elements, origin, axis)" => ((;),
+        kw -> _fd_obs(_fd_try(() -> ShellCut([1, 2], [1, 2, 3], (0.0, 0.0, 0.0), (0.0, 1.0, 0.0); kw...)))),
     "recovery_map(model, f, rows, basis)" => ((;), kw -> begin
         m, f, basis, _ = _fd_solved()
         rows = [RecoveryRow(:My, 1, 0, 0.5), RecoveryRow(:reaction, 1, 1, 0.0)]
@@ -492,6 +495,8 @@ const _FD_ALT = Dict{Tuple, Any}(
     ("factor_stiffness(model)", :geometric_stiffness) => spdiagm(fill(1.0e3, 150)),   # the plate: 150 DOFs
     ("factor_stiffness(model)", :exclude_shells) => true,
     ("refactor!(f, model)", :geometric_stiffness) => spdiagm(fill(1.0e3, 60)),         # the portal: 60 DOFs
+    ("RecoveryRow(quantity, target, k, ξ)", :part) => 1,
+    ("ShellCut(nodes, elements, origin, axis)", :part) => [1, 2, 1],
     ("recovery_map(model, f, rows, basis)", :cuts) => [ShellCut([1, 2], Int[], (0.0, 0.0, 0.0), (0.0, 1.0, 0.0))],
     ("recovery_map(model, f, rows, basis)", :geometric_stiffness) => sparse([1, 7], [7, 1], [1.0e3, 1.0e3], 60, 60),   # the portal: the base u_x to node 2's
     ("footprint_links(shells, column, outline)", :id) => :other,
@@ -597,6 +602,10 @@ _fd_without(base::NamedTuple, k::Symbol) = NamedTuple{Tuple(n for n in keys(base
             @test !(omitted isa Tuple && first(omitted) === :throws)   # the context is valid
             @test isequal(omitted, call(given(v)))
             @test !isequal(omitted, call(given(_FD_ALT[(form, k, :effective)])))
+        elseif form == "RecoveryRow(quantity, target, k, ξ)"   # :positional, `part`
+            @test isequal(_fd_obs(RecoveryRow(:cut, 1, 2, 0.0)), _fd_obs(RecoveryRow(:cut, 1, 2, 0.0, v)))
+            @test !isequal(_fd_obs(RecoveryRow(:cut, 1, 2, 0.0)),
+                           _fd_obs(RecoveryRow(:cut, 1, 2, 0.0, _FD_ALT[(form, k)])))
         else                              # :positional, TributaryLoad's `direction`
             el = _fd_el()
             @test isequal(_fd_obs(TributaryLoad(el, [0.0, 0.5, 1.0], [1.0, 2.0, 1.0], 100.0)),

@@ -21,11 +21,17 @@ node of one side or a cut node, the two sides are also equal and opposite (0061 
 - K5 the audit's p3 (a closed cut along a footprint, origin at the column) with the column
   as a spring and as frame members above and below the master;
 - K6 a factor with a geometric stiffness: `S + K_G` in `f_b`, the sides equal and opposite;
-- K7 an `exclude_shells` factor: cut rows 0.
+- K7 an `exclude_shells` factor: cut rows 0;
+- K8 parts (A-202, A-265) on K4's footprint, the right side split into bands y < 1, 1–2,
+  > 2: each part's row against its element sum (`K_e u_e − f_e` at the cut nodes, written
+  out here) plus, in band 2 only (the master's), the link term `_cl_link_term`; the parts
+  sum to the whole row; the left side split the same way refused (its slaves at
+  y = 1, 2 are off the cut on two bands); tangent and adjoint against central differences
+  (a slave moved in-plane, the pressure).
 Tolerance 1e-9 of the largest term (0037 §4). Plain SI: m, N, Pa.
 =#
 
-using Asap, Test, LinearAlgebra
+using Asap, Test, LinearAlgebra, ForwardDiff
 using Asap: footprint_links   # internal (0067: not exported)
 
 const _CL_TOL = 1e-9
@@ -35,8 +41,9 @@ const _CL_COL = Section(; A = 0.09, E = 30e9, G = 12.5e9, Iz = 6.75e-4, Iy = 6.7
 """A plate on `xs × ys` (z = 0, wound counter-clockwise from +Z) fixed on its two ends in x
 (indeterminate; no support on the cut at x = 2), with `extra` nodes and `elements`; returns
 the model, the shells and a lookup `g(x, y)` of the grid nodes."""
-function _cl_plate(xs, ys; extra = Node[], elements = Element[], loads = AbstractLoad[])
-    grid = [Node([x, y, 0.0], (x == first(xs) || x == last(xs)) ? :fixed : :free) for x in xs, y in ys]
+function _cl_plate(xs, ys; extra = Node[], elements = Element[], loads = AbstractLoad[], move = Dict())
+    grid = [Node([x, y, 0.0] .+ get(move, (x, y), (0.0, 0.0, 0.0)), (x == first(xs) || x == last(xs)) ? :fixed : :free)
+            for x in xs, y in ys]
     sh = ShellTri3[]
     for i in 1:length(xs) - 1, j in 1:length(ys) - 1
         a, b, c, d = grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]
@@ -374,5 +381,79 @@ end
         rm = recovery_map(m, fx, [RecoveryRow(:cut, 1, k, 0.0) for k in 1:3], basis_of(sh, g);
                           cuts = [_cl_cut(m, 2.0, :right)])
         @test iszero(rm.R) && iszero(rm.C)
+    end
+
+    @testset "K8 parts on a footprint: element sums, link term in the master's band, derivatives" begin
+        # K4's model; the slave at (1.5, 1.5) moved by t·dx, the full-floor pressure 5 kPa + t·dp.
+        function fp(t = 0.0; dx = (0.0, 0.0, 0.0), dp = 0.0)
+            local m, sh, g, links, basis                  # not the testset's (closure scope)
+            m, sh, g = _cl_plate(0.0:0.5:5.0, 0.0:0.5:3.0; move = Dict((1.5, 1.5) => t .* dx))
+            colnode = g(2.5, 1.5)
+            add_springs!(m, [Spring(colnode; kz = 5.0e8, krx = 2.0e7, kry = 2.0e7)])
+            links = vec([RigidLink(colnode, g(x, y)) for x in 1.5:0.5:3.5, y in 0.5:0.5:2.5 if (x, y) != (2.5, 1.5)])
+            link!(m, links)
+            basis = [AbstractLoad[AreaLoad(sh, 5.0e3 + t * dp)],
+                     AbstractLoad[AreaLoad(filter(s -> _cl_centroid(s)[2] > 2.0, sh), 3.0e3)]]
+            band(e) = (y = _cl_centroid(m.shell_elements[e])[2]; y < 1.0 ? 1 : y < 2.0 ? 2 : 3)
+            split(c) = ShellCut(c.nodes, c.elements, c.origin, c.axis; part = band.(c.elements))
+            return m, sh, links, basis, split(_cl_cut(m, 2.0, :right; oy = 1.5)), split(_cl_cut(m, 2.0, :left; oy = 1.5))
+        end
+        rows = [RecoveryRow(:cut, 1, k, 0.0, p) for p in 0:3 for k in 1:3]
+        function D_of(t; kw...)
+            local m, sh, links, basis, right, f, U        # not the testset's (closure scope)
+            m, sh, links, basis, right, _ = fp(t; kw...)
+            f = factor_stiffness(m)
+            U = solve(f, load_matrix(m, f, basis))
+            return demands!(zeros(length(rows), length(basis)), recovery_map(m, f, rows, basis; cuts = [right]), f, U)
+        end
+        m, sh, links, basis, right, left = fp()
+        f = factor_stiffness(m)
+        U = solve(f, load_matrix(m, f, basis))
+        rm = recovery_map(m, f, rows, basis; cuts = [right])
+        D = demands!(zeros(length(rows), length(basis)), rm, f, U)
+        X = full_displacements(f, U)
+        scale = maximum(abs, D)
+        @test maximum(abs, D[4:6, :] .+ D[7:9, :] .+ D[10:12, :] .- D[1:3, :]) <= _CL_TOL * scale
+        iscut = falses(length(m.nodes)); iscut[right.nodes] .= true
+        for j in eachindex(basis)
+            rhs = Asap._basis_rhs!(zeros(m.nDOFs), zeros(m.nDOFs), basis[j], zeros(12), nothing)
+            lt = _cl_link_term(m, right, X[:, j], rhs, m.S, links)
+            @test maximum(abs, lt) > 1e-3 * scale                 # the link term matters
+            for p in 1:3
+                out = zeros(3)
+                for (i, e) in enumerate(right.elements)
+                    right.part[i] == p || continue
+                    s = m.shell_elements[e]
+                    Ku = s.K * X[s.globalID, j]
+                    fe = zeros(3)
+                    for l in basis[j]
+                        l isa AreaLoad && any(x -> x === s, l.shells) && (fe .+= l.pressure * s.area / 3 .* collect(l.direction))
+                    end
+                    for (q, nd) in enumerate(s.nodes)
+                        iscut[nd.nodeID] && (out .+= _cl_about(right, nd.position, Ku[6q - 5:6q - 3] .- fe, Ku[6q - 2:6q]))
+                    end
+                end
+                p == 2 && (out .+= lt)
+                @test maximum(abs, D[3p .+ (1:3), j] .- out) <= _CL_TOL * scale
+            end
+        end
+        # The left side: its slaves at (1.5, 1) and (1.5, 2) are off the cut on two bands.
+        @test_throws "two parts" recovery_map(m, f, rows, basis; cuts = [left])
+        @test recovery_map(m, f, rows[1:3], basis; cuts = [_cl_cut(m, 2.0, :left; oy = 1.5)]) isa RecoveryMap
+        # Tangent and adjoint against central differences.
+        kw = (; dx = (0.2, 0.15, 0.0), dp = 800.0)
+        slave = findfirst(n -> collect(n.position) == [1.5, 1.5, 0.0], m.nodes)
+        seeds = [ParameterSeed(nodes = [m.nodes[slave] => kw.dx], loads = [basis[1][1] => kw.dp])]
+        dU = displacement_tangent(m, f, U, basis, seeds)
+        dD = demand_tangent(m, f, rm, U, dU, basis, seeds)[:, :, 1]
+        h = 1e-4
+        fd = (D_of(h; kw...) .- D_of(-h; kw...)) ./ 2h
+        @test maximum(abs, fd[4:12, :]) > 1e-6 * scale
+        @test isapprox(dD, fd; rtol = 1e-6, atol = 1e-6 * maximum(abs, fd) + 1e-8 * scale)
+        @test maximum(abs, dD[4:6, :] .+ dD[7:9, :] .+ dD[10:12, :] .- dD[1:3, :]) <= 1e-9 * maximum(abs, dD)
+        W = reshape(cos.(1:length(rm.C)), size(rm.C))
+        @test Asap.demand_adjoint(m, f, rm, U, W, basis, seeds)[1] ≈ sum(W .* dD) rtol = 1e-10
+        Wp = zero(W); Wp[4:12, :] .= W[4:12, :]                     # the part rows alone
+        @test Asap.demand_adjoint(m, f, rm, U, Wp, basis, seeds)[1] ≈ sum(Wp .* dD) rtol = 1e-10
     end
 end

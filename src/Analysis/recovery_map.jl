@@ -10,7 +10,7 @@
 # `Br` stored with each ShellTri3's stiffness (piece 4).
 
 """
-    RecoveryRow(quantity, target, k, ξ)
+    RecoveryRow(quantity, target, k, ξ, part = 0)
 
 One demand row of a [`RecoveryMap`](@ref) (docs/solve_plan.md §2.4):
 
@@ -42,16 +42,22 @@ of these rows. End forces are the rows at `ξ = 0` and `ξ = 1`. At a point load
 of the load. On an eccentric member, force rows are the member-end forces on the offset
 line and deflection rows the displacements of that line (Q16); members with axial
 offsets throw.
+
+`part` selects a part of a split `:cut` row (register A-202, A-265; Asap 1.6.0): `0` (the
+default) is the whole cut, `p ≥ 1` the terms of the side elements in part `p` of the cut's
+`part` ([`ShellCut`](@ref)). It is `0` on every other row.
 """
 struct RecoveryRow
     quantity::Symbol
     target::Int
     k::Int
     ξ::Float64
+    part::Int
+    RecoveryRow(quantity, target, k, ξ, part = 0) = new(quantity, target, k, ξ, part)
 end
 
 """
-    ShellCut(nodes, elements, origin, axis)
+    ShellCut(nodes, elements, origin, axis; part = nothing)
 
 A free-body section of a shell region for `:cut` rows of [`recovery_map`](@ref)
 (G-1; proposal 0037 D217; user decision 15 Dec 2026). `nodes` are the cut nodes (positions in
@@ -95,6 +101,19 @@ link end is a node of one side or a cut node (0061 §5.2). The link term's deriv
 (0061 §5.4) is in [`demand_tangent`](@ref) and [`demand_adjoint`](@ref). Asap's
 own signs: nothing is converted (0037 D225 converts at the floor service).
 
+Parts (register A-202, A-265; Asap 1.6.0): `part[i]` is the part id of side element
+`elements[i]` (ids exactly `1:P`, each used, P ≤ 255), stored in `part` (empty: not split). A
+`:cut` row with `RecoveryRow.part = p` keeps only the terms of part `p`: the `K_e u_e − f_e`
+of its side elements at the cut nodes, their `AreaLoad` shares, and the link terms whose
+off-cut side end (b for `s = +1`, m for `s = −1`) is on part `p`'s elements. The parts'
+rows sum to the whole row (`part = 0`) to round-off. They partition the whole row's terms
+and are not free bodies of the parts (the force between parts through off-cut nodes, and
+a link with both ends off the cut in different parts, `s = 0`, are in no row). The side
+and separation checks stay on the whole side. A split cut whose link term has its off-cut
+side end on elements of two parts is refused (`ArgumentError` naming the link).
+
+`ShellCut` throws `DimensionMismatch` when `part` and `elements` differ in length and
+`ArgumentError` when the part ids are not exactly `1:P` or P > 255.
 `recovery_map` throws `ArgumentError` when a cut node or side element is out of range or
 repeated, a side element is not a ShellTri3, the side elements are not coplanar to
 `FLOOR_PLANAR_RTOL` with one winding, `axis` is not in their plane, or a side node off
@@ -105,18 +124,32 @@ struct ShellCut
     elements::Vector{Int}
     origin::NTuple{3, Float64}
     axis::NTuple{3, Float64}
+    part::Vector{Int}
     function ShellCut(nodes::AbstractVector{<:Integer}, elements::AbstractVector{<:Integer},
-                      origin, axis)
+                      origin, axis; part::Union{Nothing, AbstractVector{<:Integer}} = nothing)
         (length(origin) == 3 && length(axis) == 3) || throw(DimensionMismatch(
             "ShellCut: origin and axis need 3 components."))
         t = (Float64(axis[1]), Float64(axis[2]), Float64(axis[3]))
         n = sqrt(_dot3(t, t))
         (n > 0 && isfinite(n)) || throw(ArgumentError("ShellCut: axis $axis is zero or not finite."))
+        pt = part === nothing ? Int[] : collect(Int, part)
+        if part !== nothing
+            length(pt) == length(elements) || throw(DimensionMismatch(
+                "ShellCut: part has $(length(pt)) entries; elements has $(length(elements))."))
+            np = isempty(pt) ? 0 : maximum(pt)
+            (np >= 1 && minimum(pt) >= 1 && all(p -> p in pt, 1:np)) || throw(ArgumentError(
+                "ShellCut: part ids must be exactly 1:P, each used (got $(sort!(unique(pt))))."))
+            np <= typemax(UInt8) || throw(ArgumentError(
+                "ShellCut: $np parts; at most $(Int(typemax(UInt8))) (the cut frame stores them as UInt8)."))
+        end
         return new(collect(Int, nodes), collect(Int, elements),
                    (Float64(origin[1]), Float64(origin[2]), Float64(origin[3])),
-                   (t[1] / n, t[2] / n, t[3] / n))
+                   (t[1] / n, t[2] / n, t[3] / n), pt)
     end
 end
+
+"""The number of parts of `cut` (0 when not split)."""
+_nparts(cut::ShellCut) = isempty(cut.part) ? 0 : maximum(cut.part)
 
 """
     region_cut(model, shells, regions, tri, id, edges; loop = 1, origin = nothing, axis = nothing) -> ShellCut
@@ -208,8 +241,8 @@ function region_cut(model::Model, shells::AbstractVector{ShellTri3}, regions::Ve
     return ShellCut(nodes, elements, origin, axis)
 end
 
-const _CutFrame = NamedTuple{(:ẑ, :t, :ν, :iscut, :side),
-    Tuple{NTuple{3, Float64}, NTuple{3, Float64}, NTuple{3, Float64}, BitVector, BitVector}}
+const _CutFrame = NamedTuple{(:ẑ, :t, :ν, :iscut, :part),
+    Tuple{NTuple{3, Float64}, NTuple{3, Float64}, NTuple{3, Float64}, BitVector, Vector{UInt8}}}
 
 """
     RecoveryMap
@@ -268,7 +301,7 @@ end
     "not a linear map of displacements: use demands!, with every load pattern as a basis column."))
 
 const _FORCE_ROWS = (:P, :Vy, :Vz, :T, :Mz, :My)
-const _NO_CUT_LINKS = Vector{Tuple{Int, Int}}[]   # the cuts' link terms of a factor without links (never written)
+const _NO_CUT_LINKS = Vector{NTuple{3, Int}}[]   # the cuts' link terms of a factor without links (never written)
 const _SHELL_ROWS = (:Nxx, :Nyy, :Nxy, :Mxx, :Myy, :Mxy, :Qxz, :Qyz)
 
 """
@@ -291,7 +324,8 @@ factor `f` (docs/solve_plan.md §2.4):
   `−(Gᵀ (p_j − pf_j))[d]` for `:reaction`, `−(p_j − pf_j)[d]` (not projected: the node
   loads and the equivalent nodal loads of element loads at the slave) for `:link_force`,
   0 for `:u`, `:spring_force` and shell rows.
-- `:cut` rows (G-1): R is `w·K_e` on the 6 rows of each cut node of each side element,
+- `:cut` rows (G-1): R is `w·K_e` on the 6 rows of each cut node of each side element
+  (of the row's part, when `RecoveryRow.part ≥ 1`: each term below likewise),
   with `w` the row's weights on that node's force and moment ([`ShellCut`](@ref)); C
   is `−w·f_e` for each `AreaLoad` of column `j` on a side element; on a factor with rigid
   links each link term adds `s·w·(S + K_G)[b's tied DOFs, :]` to R and
@@ -361,15 +395,16 @@ function recovery_map(model::Model, f::StiffnessFactor,
     for loads in basis, load in loads
         _own!(model._log, load)                # C holds it: its edits are model edits (0060 §2.5)
     end
+    nparts = Int[_nparts(c) for c in cuts]          # once per cut, not per row
     for (r, row) in enumerate(rows)
-        _check_row(model, model._freeDOFs, row, r, length(cuts))
+        _check_row(model, model._freeDOFs, row, r, nparts)
     end
     cutfr = map(c -> _cut_frame(model, c), cuts)      # (ẑ, t, ν, …) of each cut, checked
-    # Each cut's link terms (k, s_k) (0061 §5.1); none (and no allocation) without links
-    # or shells.
+    # Each cut's link terms (k, s_k, part) (0061 §5.1); none (and no allocation) without
+    # links or shells.
     # The links are the factor's: a link edit since factoring is refused above (0060).
     cutlinks = (f._G === nothing || f._exclude_shells) ? _NO_CUT_LINKS :
-        Vector{Tuple{Int, Int}}[_cut_link_terms(model, fr, model.links) for fr in cutfr]
+        Vector{NTuple{3, Int}}[_cut_link_terms(model, fr, model.links) for fr in cutfr]
     f.has_geometric && _check_no_geometric_rows(rows)
     if f.has_geometric || geometric_stiffness !== nothing
         r = findfirst(row -> row.quantity === :link_force, rows)
@@ -437,10 +472,10 @@ function recovery_map(model::Model, f::StiffnessFactor,
         elseif q === :cut
             if !f._exclude_shells
                 c = row.target
-                _cut_coefficients!(I, J, V, r, row.k, model, cuts[c], cutfr[c])
+                _cut_coefficients!(I, J, V, r, row.k, row.part, model, cuts[c], cutfr[c])
                 if !isempty(cutlinks) && !isempty(cutlinks[c])
                     Sl === nothing && (Sl = sparse(transpose(_link_force_S(model, f))))
-                    _cut_link_coefficients!(I, J, V, r, row.k, model, cuts[c], cutfr[c], model.links, cutlinks[c], Sl)
+                    _cut_link_coefficients!(I, J, V, r, row.k, row.part, model, cuts[c], cutfr[c], model.links, cutlinks[c], Sl)
                 end
             end
         else
@@ -503,16 +538,17 @@ counts of the model's log (0060 §2.8); throws naming the edit otherwise."""
 end
 
 """
-    _check_row(model, free, row, r, ncuts = 0, who = "recovery_map")
+    _check_row(model, free, row, r, nparts = Int[], who = "recovery_map")
 
 The row checks of [`recovery_map`](@ref) (docs/solve_plan.md §2.1), `free` the free DOFs
 (sorted). Throws `ArgumentError` naming `who` and row `r`.
 """
 function _check_row(model::Model, free::AbstractVector{<:Integer}, row::RecoveryRow, r::Int,
-                    ncuts::Int = 0, who::String = "recovery_map")
+                    nparts::AbstractVector{Int} = Int[], who::String = "recovery_map")
     q = row.quantity; t = row.target; k = row.k; ξ = row.ξ
     bad(msg) = throw(ArgumentError(
-        "$who: row $r (:$q, target $t, k $k, ξ $ξ): $msg"))
+        "$who: row $r (:$q, target $t, k $k, ξ $ξ$(row.part == 0 ? "" : ", part $(row.part)")): $msg"))
+    (q === :cut || row.part == 0) || bad("part must be 0 on a row that is not :cut.")
     if q === :u || q === :reaction || q === :spring_force
         ξ == 0.0 || bad("ξ must be 0.0 for a node or spring row.")
         if q === :spring_force
@@ -549,9 +585,13 @@ function _check_row(model::Model, free::AbstractVector{<:Integer}, row::Recovery
             "a link force row needs a tied component.")
         return nothing
     elseif q === :cut
+        ncuts = length(nparts)
         1 <= t <= ncuts || bad("cut index outside 1:$ncuts (the `cuts` keyword).")
         1 <= k <= 3 || bad("k must be 1 (force along ẑ), 2 (moment about t) or 3 (moment about ν).")
         ξ == 0.0 || bad("ξ must be 0.0 for a cut row.")
+        np = nparts[t]
+        0 <= row.part <= np || bad(np == 0 ? "the cut is not split (no `part`); part must be 0." :
+                                   "part outside 0:$np (0 is the whole cut).")
         return nothing
     elseif q in _SHELL_ROWS
         els = model.shell_elements
@@ -631,11 +671,11 @@ function _member_coefficients!(I::Vector{Int}, J::Vector{Int}, V::Vector{Float64
 end
 
 """
-    _cut_frame(model, cut) -> (ẑ, t, ν, iscut, side)
+    _cut_frame(model, cut) -> (ẑ, t, ν, iscut, part)
 
 The checks of [`ShellCut`](@ref) `cut` and its frame: ẑ the side's common normal, `t`
-the axis, `ν = t × ẑ`; `iscut` and `side` flag the cut nodes and side elements by
-position. Throws `ArgumentError` naming the cut node or element.
+the axis, `ν = t × ẑ`; `iscut` flags the cut nodes by position, `part` gives each shell
+element's part (0 off the side, 1 for every side element of an unsplit cut). Throws `ArgumentError` naming the cut node or element.
 """
 function _cut_frame(model::Model, cut::ShellCut)
     bad(msg) = throw(ArgumentError("recovery_map: ShellCut: $msg"))
@@ -643,6 +683,7 @@ function _cut_frame(model::Model, cut::ShellCut)
     isempty(cut.nodes) && bad("no cut nodes.")
     isempty(cut.elements) && bad("no side elements.")
     iscut = falses(nn); side = falses(ne)
+    part = zeros(UInt8, ne)              # each side element's part (1 on an unsplit cut; ≤ 255, ShellCut)
     for n in cut.nodes
         1 <= n <= nn || bad("cut node $n outside 1:$nn.")
         iscut[n] && bad("cut node $n repeated.")
@@ -652,10 +693,11 @@ function _cut_frame(model::Model, cut::ShellCut)
     (1 <= e1 <= ne && model.shell_elements[e1] isa ShellTri3) || bad("side element $e1 is out of range or not a ShellTri3.")
     l = model.shell_elements[e1].LCS[3]
     ẑ = (l[1], l[2], l[3])
-    for e in cut.elements
+    for (i, e) in enumerate(cut.elements)
         1 <= e <= ne || bad("side element $e outside 1:$ne.")
         side[e] && bad("side element $e repeated.")
         side[e] = true
+        part[e] = isempty(cut.part) ? 0x01 : UInt8(cut.part[i])
         el = model.shell_elements[e]
         el isa ShellTri3 || bad("side element $e is not a ShellTri3.")
         _dot3(el.LCS[3], ẑ) >= 1 - FLOOR_PLANAR_RTOL || bad(
@@ -678,25 +720,39 @@ function _cut_frame(model::Model, cut::ShellCut)
                 "which is not on the side, and is not a cut node: the cut does not separate the side.")
         end
     end
-    return (ẑ = ẑ, t = t, ν = _cross3(t, ẑ), iscut = iscut, side = side)
+    return (ẑ = ẑ, t = t, ν = _cross3(t, ẑ), iscut = iscut, part = part)
 end
 
 """
-    _cut_link_terms(model, fr, links) -> Vector{Tuple{Int, Int}}
+    _cut_link_terms(model, fr, links) -> Vector{NTuple{3, Int}}
 
-The links of a cut with a term in its rows (0061 §5.1): `(k, s)` for each link `k` with
+The links of a cut with a term in its rows (0061 §5.1): `(k, s, p)` for each link `k` with
 `s = [slave off the cut in the side] − [master off the cut in the side] ≠ 0`, an off-cut
-node of the side being a node of a side element (frame `fr`) that is not a cut node.
+node of the side being a node of a side element (frame `fr`) that is not a cut node, and
+`p` the part of the side elements at the term's off-cut end (b for `s = +1`, m for
+`s = −1`; 1 on an unsplit cut). Throws `ArgumentError` when that node is on elements of two
+parts ([`ShellCut`](@ref)).
 """
 function _cut_link_terms(model::Model, fr, links::AbstractVector{RigidLink})
-    offcut = falses(length(model.nodes))
-    for e in findall(fr.side), nd in model.shell_elements[e].nodes
-        offcut[nd.nodeID] = !fr.iscut[nd.nodeID]
+    nodepart = zeros(Int, length(model.nodes))    # part of an off-cut side node; −1 on two
+    for (e, p) in enumerate(fr.part)
+        p == 0 && continue
+        for nd in model.shell_elements[e].nodes
+            i = nd.nodeID
+            fr.iscut[i] && continue
+            nodepart[i] = nodepart[i] == 0 || nodepart[i] == p ? p : -1
+        end
     end
-    terms = Tuple{Int, Int}[]
+    terms = NTuple{3, Int}[]
     for (k, l) in enumerate(links)
-        s = Int(offcut[l.nodeB.nodeID]) - Int(offcut[l.nodeA.nodeID])
-        s == 0 || push!(terms, (k, s))
+        s = Int(nodepart[l.nodeB.nodeID] != 0) - Int(nodepart[l.nodeA.nodeID] != 0)
+        s == 0 && continue
+        n = s == 1 ? l.nodeB.nodeID : l.nodeA.nodeID
+        nodepart[n] == -1 && throw(ArgumentError(
+            "recovery_map: ShellCut: RigidLink $k has its off-cut side end at node $n, which is " *
+            "on side elements of two parts: its link term has no part. Move the part boundary " *
+            "off the link's node."))
+        push!(terms, (k, s, nodepart[n]))
     end
     return terms
 end
@@ -714,14 +770,15 @@ end
 `G`, a component it does not release (a tied component is never a support: refused)."""
 _link_ties(l::RigidLink, i::Int) = !l.release[i]
 
-"""R coefficients of the link terms of `:cut` row `r` (component `k`): `s·w(x_b)` on row
-`gid` of `S + K_G` for each tied component of each link term `(ℓ, s)` (0061 §5.3); `Sl` is
-`(S + K_G)ᵀ`, so its column is the row. Exact zeros are not stored."""
+"""R coefficients of the link terms of `:cut` row `r` (component `k`, part `pr`): `s·w(x_b)`
+on row `gid` of `S + K_G` for each tied component of each link term `(ℓ, s, p)` of the part
+(0061 §5.3); `Sl` is `(S + K_G)ᵀ`, so its column is the row. Exact zeros are not stored."""
 function _cut_link_coefficients!(I::Vector{Int}, J::Vector{Int}, V::Vector{Float64}, r::Int,
-                                 k::Int, model::Model, cut::ShellCut, fr, links::AbstractVector{RigidLink},
-                                 terms::Vector{Tuple{Int, Int}}, Sl::SparseMatrixCSC{Float64, Int})
+                                 k::Int, pr::Int, model::Model, cut::ShellCut, fr, links::AbstractVector{RigidLink},
+                                 terms::Vector{NTuple{3, Int}}, Sl::SparseMatrixCSC{Float64, Int})
     rv = rowvals(Sl); nz = nonzeros(Sl)
-    for (ℓ, s) in terms
+    for (ℓ, s, p) in terms
+        _in_part(p, pr) || continue
         l = links[ℓ]
         b = l.nodeB
         wF, wM = _cut_weights(k, b.position, cut.origin, fr)
@@ -747,11 +804,16 @@ function _cut_weights(k::Int, x, O, fr)
     return (_cross3(a, (x[1] - O[1], x[2] - O[2], x[3] - O[3])), a)
 end
 
-"""R coefficients of `:cut` row `r` (component `k`): `w·K_e[rows of the node, :]` for each
-cut node of each side element, pushed at `el.globalID` (exact zeros are not stored)."""
+"""Whether a term of part `p` is in a row of part `pr` (0: the whole cut)."""
+_in_part(p::Integer, pr::Int) = pr == 0 || p == pr
+
+"""R coefficients of `:cut` row `r` (component `k`, part `pr`): `w·K_e[rows of the node, :]`
+for each cut node of each side element of the part, pushed at `el.globalID` (exact zeros
+are not stored)."""
 function _cut_coefficients!(I::Vector{Int}, J::Vector{Int}, V::Vector{Float64}, r::Int, k::Int,
-                            model::Model, cut::ShellCut, fr)
+                            pr::Int, model::Model, cut::ShellCut, fr)
     for e in cut.elements
+        _in_part(fr.part[e], pr) || continue
         el = model.shell_elements[e]::ShellTri3
         _cut_element_rows!(I, J, V, r, k, el, el.K, cut, fr)
     end
@@ -806,13 +868,13 @@ components at its slave b (0061 §5.3: node loads and the equivalent nodal loads
 element load at b, as `load_matrix` assembles them, before the link projection)."""
 function _cut_load_terms!(C::Matrix{Float64}, model::Model, rows::AbstractVector{RecoveryRow},
                           basis, cuts::AbstractVector{ShellCut}, cutfr,
-                          links::AbstractVector{RigidLink}, cutlinks::Vector{Vector{Tuple{Int, Int}}})
+                          links::AbstractVector{RigidLink}, cutlinks::Vector{Vector{NTuple{3, Int}}})
     any(row -> row.quantity === :cut, rows) || return C
     for (j, loads) in enumerate(basis), load in loads
         load isa AreaLoad || continue
         for (r, row) in enumerate(rows)
             row.quantity === :cut || continue
-            C[r, j] -= _cut_area_load(load, parent(load.shells), row.k, model, cuts[row.target], cutfr[row.target])::Float64
+            C[r, j] -= _cut_area_load(load, parent(load.shells), row.k, row.part, model, cuts[row.target], cutfr[row.target])::Float64
         end
     end
     (!isempty(cutlinks) && any(row -> row.quantity === :cut && !isempty(cutlinks[row.target]), rows)) || return C
@@ -824,7 +886,8 @@ function _cut_load_terms!(C::Matrix{Float64}, model::Model, rows::AbstractVector
         for (r, row) in enumerate(rows)
             row.quantity === :cut || continue
             cut = cuts[row.target]; fr = cutfr[row.target]
-            for (ℓ, s) in cutlinks[row.target]
+            for (ℓ, s, p) in cutlinks[row.target]
+                _in_part(p, row.part) || continue
                 l = links[ℓ]
                 b = l.nodeB
                 wF, wM = _cut_weights(row.k, b.position, cut.origin, fr)
@@ -838,16 +901,17 @@ function _cut_load_terms!(C::Matrix{Float64}, model::Model, rows::AbstractVector
     return C
 end
 
-"""`w·f_e` of the `AreaLoad` `load` summed over its shells on the cut's side, at their cut
-nodes. `shells` (the load's) is stored as `Vector{<:ShellElement}`; the barrier makes it
+"""`w·f_e` of the `AreaLoad` `load` summed over its shells on the cut's side in part `pr`
+(0: every part), at their cut nodes. `shells` (the load's) is stored as `Vector{<:ShellElement}`; the barrier makes it
 concrete (as `_accumulate_shell_pressure!`)."""
-function _cut_area_load(load::AreaLoad, shells::AbstractVector{S}, k::Int, model::Model,
+function _cut_area_load(load::AreaLoad, shells::AbstractVector{S}, k::Int, pr::Int, model::Model,
                         cut::ShellCut, fr) where {S}
     ne = length(model.shell_elements)
     s = 0.0
     for shell in shells
         e = shell.elementID - model.nFrameElements          # shell ids follow the frames'
-        (1 <= e <= ne && fr.side[e] && model.shell_elements[e] === shell) || continue
+        (1 <= e <= ne && fr.part[e] != 0 && model.shell_elements[e] === shell) || continue
+        _in_part(fr.part[e], pr) || continue
         F = _shell_node_force(load.pressure, shell.area, load.direction)
         for nd in shell.nodes
             fr.iscut[nd.nodeID] || continue
@@ -1322,18 +1386,18 @@ end
     _cut_link_entries(model, f, rm) -> Vector{NTuple{4, Int}}
 
 The link terms of `rm`'s `:cut` rows (0061 §5.1) for their derivative: a `(r, k, ℓ, s)` per
-link term of row `r` (component `k`), empty without links (an `exclude_shells` factor, whose
+link term of row `r` (component `k`) in the row's part, empty without links (an `exclude_shells` factor, whose
 cut rows are 0, is refused by the sensitivities).
 """
 function _cut_link_entries(model::Model, f::StiffnessFactor, rm::RecoveryMap)
     entries = NTuple{4, Int}[]
     f._G === nothing && return entries
-    terms = Dict{Int, Vector{Tuple{Int, Int}}}()
+    terms = Dict{Int, Vector{NTuple{3, Int}}}()
     for (r, row) in enumerate(rm.rows)
         row.quantity === :cut || continue
         c = row.target
-        for (ℓ, s) in get!(() -> _cut_link_terms(model, rm._frames[c], model.links), terms, c)
-            push!(entries, (r, row.k, ℓ, s))
+        for (ℓ, s, p) in get!(() -> _cut_link_terms(model, rm._frames[c], model.links), terms, c)
+            _in_part(p, row.part) && push!(entries, (r, row.k, ℓ, s))
         end
     end
     return entries
@@ -1413,7 +1477,7 @@ one column per basis column): calls `fn(r, b, v)` with `v = ∂D[r, b]/∂p`. Ze
   with `Br` from the shell kernel at the dual node coordinates and section
   (`_dual_shell`), and the material-frame weights from the dual element axes (A-109, A-497). Shell rows
   have no load term (`C = 0`).
-- `:cut` row: for each side element touched by the seed, or carrying an `AreaLoad` of
+- `:cut` row: for each side element of the row's part touched by the seed, or carrying an `AreaLoad` of
   column `b` that the seed scales, `Σ_{n ∈ cut} w(x_n)·(K_e u_e − f_e)_n` in dual numbers:
   dual `K_e`, cut-node positions in the moment arms and load share `p·area/3` (the
   `AreaLoad` assembly, `_shell_pressure_node_force`). The frame (ẑ, t, ν) and O are held:
@@ -1458,6 +1522,7 @@ function _foreach_shell_partial(fn, model::Model, rm::RecoveryMap, X::Matrix{Flo
                     "demand_tangent: a :cut row's side node $(nd.nodeID) is moved along the " *
                     "cut's normal ẑ; only in-plane node seeds are differentiated for :cut rows."))
             end
+            _in_part(fr.part[e], row.part) || continue
             for b in 1:nb
                 lds = get(areas[b], el, AreaLoad[])
                 scaled = any(l -> haskey(idx.loads, l), lds)
