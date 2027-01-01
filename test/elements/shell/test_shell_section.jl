@@ -368,6 +368,44 @@ const _SS_CF = (; E1 = 140e9, E2 = 10e9, G12 = 5e9, ν12 = 0.3)   # a carbon/epo
     end
 
     # -------------------------------------------------------------------------
+    # membrane_only ShellTri3 on a one-ply orthotropic section (menegroth RC walls: cracked E on
+    # E1/E2, G12 unscaled). One ply at offset 0 has B = 0 exactly, so membrane_only is accepted
+    # and K = Ae·Bmᵀ A Bm is linear in t; with G12 = E/(2(1+ν)) the ply is isotropic.
+    # -------------------------------------------------------------------------
+    @testset "membrane_only on a one-ply orthotropic section" begin
+        nodes = (Node([0.0, 0.0, 0.0], :free), Node([1.0, 0.0, 0.0], :free), Node([0.5, 0.866, 0.0], :free))
+        for (i, n) in enumerate(nodes)
+            n.nodeID = i; n.globalID = collect(6(i - 1) + 1:6i)
+        end
+        memK(sec) = (el = ShellTri3(nodes, sec; membrane_only = true, material_axis = (1.0, 0.0, 0.0)); process!(el); copy(el.K))
+        E0, ν = 30e9, 0.2
+        ply(t; E = 0.35 * E0, G12 = 0.4 * E0) = (; t, E1 = E, E2 = E, G12, ν12 = ν, θ = 0.0, ρ = 0.0)
+
+        @testset "K is linear in thickness; unsymmetric stack refused" begin
+            t = 0.2
+            s1, s2 = ShellSection([ply(t)]), ShellSection([ply(2t)])
+            @test iszero(s1.B) && iszero(s2.B)
+            K1, K2 = memK(s1), memK(s2)
+            @test maximum(abs, K1) > 0
+            @test isapprox(K2, 2 .* K1; rtol = 1e-14)
+            # two plies of different thickness, 0 then 90 deg: B ≠ 0, so membrane_only is refused
+            unsym = ShellSection([ply(0.1), (; ply(0.2)..., θ = π / 2)])
+            @test !iszero(unsym.B)
+            @test _ss_throws(() -> ShellTri3(nodes, unsym; membrane_only = true), "membrane_only")
+        end
+
+        @testset "G12 = E/(2(1+ν)) ≡ isotropic section" begin
+            t, E = 0.2, 0.35 * E0
+            Kp = memK(ShellSection([ply(t; E, G12 = E / (2 * (1 + ν)))]))
+            Ki = memK(ShellSection(; t, E, ν, ρ = 0.0))
+            @test maximum(abs, Ki) > 0
+            @test isapprox(Kp, Ki; rtol = 1e-14)
+            # the unscaled G12 = 0.4·E0 is a different membrane stiffness
+            @test !isapprox(memK(ShellSection([ply(t; E)])), Ki; rtol = 1e-3)
+        end
+    end
+
+    # -------------------------------------------------------------------------
     # First mass moment S = ∫ρz dz (register A-495, 16 Dec 2026). Oracle: the same plate
     # written as its mid-plane (S = 0) tied to the reference-surface nodes by rigid links,
     # u_slave = u_master + θ × r (`rigid_link_transformation`): the element mass must be
