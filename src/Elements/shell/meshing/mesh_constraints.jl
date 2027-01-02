@@ -761,8 +761,11 @@ diagonal, as [`region_triangles`](@ref)). Plan coordinates: the mesh is a level 
 `release` picks the DOFs each link ties (proposal 0120 D-0120-2):
 - `:none` (default): all six, the fully rigid footprint above.
 - `:in_plane`: only the out-of-plane block, u_z, θ_x and θ_y (`RigidLink` `release =
-  (true, true, false, false, false, true)`). The in-plane block (u_x, u_y, θ_z) of every
-  footprint node is left free, for a floor diaphragm link to tie to its own master. With
+  (true, true, false, false, false, true)`). **It requires a diaphragm**: the in-plane block
+  (u_x, u_y, θ_z) of the column node and of every footprint node must be tied to one master
+  by other links ([`diaphragm_links`](@ref)). `process!` refuses the model otherwise, naming
+  the link, since the shells' membrane and drilling stiffness would hold the footprint
+  in-plane and it would be flexible in sway and twist with no error. With
   every offset r = x_slave − x_column in the column's plane (r_z = 0), `u_B = u_A + θ_A × r`
   splits into the two blocks with no coupling (`rigid_link_transformation`), so this link
   plus a rigid diaphragm link on the column node and on every footprint node gives exactly

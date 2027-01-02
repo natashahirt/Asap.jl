@@ -128,7 +128,11 @@ Validation (§2.3), each an `ArgumentError` naming the link (its index in `model
 and id): a node that is not a node of the model (`_check_link_nodes`); a tied slave DOF
 that is a support (release that DOF in the link, or remove the support: Q4, approved 16
 Dec 2026; it was a warning that dropped the tie); a slave DOF tied by two links; a chained
-link (a master DOF, with a nonzero coefficient, that is itself a tied slave).
+link (a master DOF, with a nonzero coefficient, that is itself a tied slave); an in-plane
+released footprint link (`_FOOTPRINT_IN_PLANE`, `footprint_links(…; release = :in_plane)`)
+whose column node and slave do not both have u_x, u_y and θ_z tied to one master by other
+links (`_check_in_plane_footprints`): without that diaphragm the shells' membrane and drilling
+stiffness hold the footprint in-plane and it is silently flexible (0120 D-0120-2).
 """
 function _build_link_reduction(model::Model)
     links = model.links
@@ -154,6 +158,7 @@ function _build_link_reduction(model::Model)
             ntied += 1
         end
     end
+    _check_in_plane_footprints(links, tie)
     ntied == 0 && return nothing
     # COO in row order: identity on retained rows, the master combination on tied rows.
     Is = Vector{Int}(undef, 0); Js = Vector{Int}(undef, 0); Vs = Vector{Float64}(undef, 0)
@@ -183,6 +188,38 @@ function _build_link_reduction(model::Model)
         end
     end
     return _LinkReduction(sparse(Is, Js, Vs, n, n), dependent)
+end
+
+"The release of an in-plane released footprint link (`footprint_links(…; release = :in_plane)`): u_z, θ_x, θ_y tied."
+const _FOOTPRINT_IN_PLANE = (true, true, false, false, false, true)
+
+"""
+    _check_in_plane_footprints(links, tie)
+
+Every link with release `_FOOTPRINT_IN_PLANE` ties only its slave's out-of-plane block, so the
+footprint is rigid in-plane only if another link (a diaphragm, `diaphragm_links`) ties u_x,
+u_y and θ_z of its column node (the master) and of its slave, all to one master node. Throws
+`ArgumentError` naming the link, its column and the first DOF that is not so tied. `tie[d]` is
+the link tying DOF d (0: none), from `_build_link_reduction`.
+"""
+function _check_in_plane_footprints(links::AbstractVector{RigidLink}, tie::Vector{Int})
+    for (k, l) in enumerate(links)
+        l.release == _FOOTPRINT_IN_PLANE || continue
+        owner = nothing
+        for (node, role) in ((l.nodeA, "column node (master)"), (l.nodeB, "slave")), i in (1, 2, 6)
+            d = node.globalID[i]
+            t = tie[d]
+            m = t == 0 ? nothing : links[t].nodeA
+            owner === nothing && (owner = m)
+            (m !== nothing && m === owner) || _throw_link(links, k, "it is an in-plane released footprint " *
+                "link (footprint_links release = :in_plane, column at $(l.nodeA.position) m), but its " *
+                "$role's $(_DOF_NAMES[i]) (global DOF $d) is " *
+                (m === nothing ? "not tied by any link" : "tied to a different master ($(m.position) m)") *
+                ". It needs a diaphragm: a link tying u_x, u_y and θ_z of the column node and of every " *
+                "footprint node to one master (diaphragm_links)")
+        end
+    end
+    return nothing
 end
 
 @noinline _throw_link(links, k::Int, what::String) = throw(ArgumentError(

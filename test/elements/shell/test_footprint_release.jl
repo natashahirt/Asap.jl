@@ -15,7 +15,11 @@ Oracles:
     column as a rigid body, and nothing else is tied;
   - in (B), at every footprint node u_B = T_AB u_A in all six components (1e-12 of the largest
     displacement), T_AB = `rigid_link_transformation`;
+  - the same with the diaphragm master off the column (at (4.5, 1.0)), the general claim;
   - the tied DOFs of each `:in_plane` link are u_z, θ_x, θ_y;
+  - `process!` refuses an `:in_plane` footprint with no diaphragm (the shells would hold it
+    in-plane, a silently flexible footprint: critic of 323a09e), and one whose diaphragm misses
+    the column node, naming the link;
   - refusals, naming the footprint: an unknown `release`; `:in_plane` with a footprint node
     off the column's plane (r_z ≠ 0), where the blocks couple.
 Plain SI: m, N, Pa.
@@ -35,9 +39,12 @@ _fr_outline(c = _FR_COL, a = _FR_C) = [(c[1] - a / 2, c[2] - a / 2), (c[1] + a /
 
 """A 6 × 5 m plate, pinned edges, a free column node with a rotational head spring and its
 footprint meshed as a patch outline, under a gravity area load, a point load, an in-plane
-force and a twisting moment at the column. `mode = :six` (six-DOF footprint) or `:diaphragm`
-(`:in_plane` footprint plus diaphragm links from a master at the column's position)."""
-function _fr_model(mode)
+force and a twisting moment at the column. `mode = :six` (six-DOF footprint), `:diaphragm`
+(`:in_plane` footprint plus diaphragm links from a master at `at` to the column node and
+every footprint node), `:bare` (`:in_plane`, no diaphragm), `:nocolumn` (the diaphragm
+misses the column node) or `:twomasters` (the column node on a second master). The last three
+are not processed."""
+function _fr_model(mode; at = _FR_COL)
     corners = [Node([0.0, 0.0, 0.0], :pinned), Node([6.0, 0.0, 0.0], :pinned),
                Node([6.0, 5.0, 0.0], :pinned), Node([0.0, 5.0, 0.0], :pinned)]
     col = Node([_FR_COL[1], _FR_COL[2], 0.0], :free)
@@ -48,17 +55,19 @@ function _fr_model(mode)
     pt = nodes[argmin([hypot(n.position[1] - 4.4, n.position[2] - 3.5) for n in nodes])]
     loads = AbstractLoad[AreaLoad(shells, 8000.0), NodeForce(pt, [0.0, 0.0, -2e4]),
                          NodeForce(col, [3e4, -1e4, 0.0]), NodeMoment(col, [0.0, 0.0, 5e3])]
-    master = Node([_FR_COL[1], _FR_COL[2], 0.0], [true, true, false, false, false, true])
-    m = mode === :six ? Model(nodes, shells, loads) : Model([nodes; master], shells, loads)
+    master = Node([at[1], at[2], 0.0], [true, true, false, false, false, true])
+    second = Node([at[1] + 1.0, at[2], 0.0], [true, true, false, false, false, true])
+    extra = mode === :six ? Node[] : mode === :twomasters ? [master, second] : [master]
+    m = Model([nodes; extra], shells, loads)
     add_springs!(m, [Spring(col; krx = _FR_K, kry = _FR_K)])
-    release = mode === :six ? :none : :in_plane
-    fl = footprint_links(shells, col, _fr_outline(); release)
+    fl = footprint_links(shells, col, _fr_outline(); release = mode === :six ? :none : :in_plane)
+    mode === :six || process!(m)                                    # diaphragm_links reads the masters' places in the model
     append!(m.links, fl)
-    if mode === :diaphragm
-        process!(m)                                                  # diaphragm_links reads the master's place in the model
-        append!(m.links, diaphragm_links(m, master, [col; [l.nodeB for l in fl]]))
-    end
-    process!(m)
+    slaves = [l.nodeB for l in fl]
+    mode === :diaphragm && append!(m.links, diaphragm_links(m, master, [col; slaves]))
+    mode === :nocolumn && append!(m.links, diaphragm_links(m, master, slaves))
+    mode === :twomasters && append!(m.links, [diaphragm_links(m, master, slaves); diaphragm_links(m, second, [col])])
+    mode in (:six, :diaphragm) && process!(m)
     return m, shells, col, fl, loads, master
 end
 
@@ -100,6 +109,30 @@ _fr_slab(m, X, master) = Dict((round(n.position[1]; digits = 9), round(n.positio
         scale = maximum(abs, XB)
         @test maximum(maximum(abs, XB[l.nodeB.globalID] .- rigid_link_transformation(colB, l.nodeB) * uA)
                       for l in flB) <= 1e-12 * scale
+    end
+
+    @testset "the same with the diaphragm master off the column" begin
+        mC, _, _, _, loadsC, masterC = _fr_model(:diaphragm; at = (4.5, 1.0))
+        XC = _fr_solve(mC, loadsC)
+        sC = _fr_slab(mC, XC, masterC)
+        @test keys(sA) == keys(sC)
+        @test maximum(maximum(abs, sA[k] .- sC[k]) for k in keys(sA)) <= 1e-10 * maximum(abs, XA)
+    end
+
+    @testset "process! refuses an :in_plane footprint without its diaphragm" begin
+        msg(f) = try f(); "" catch err; err isa ArgumentError ? err.msg : "not an ArgumentError: $err" end
+        mD = first(_fr_model(:bare))
+        m1 = msg(() -> process!(mD))
+        @test occursin("in-plane released footprint", m1) && occursin("column at $((_FR_COL[1], _FR_COL[2], 0.0)) m", m1)
+        @test occursin("not tied by any link", m1) && occursin("diaphragm_links", m1)
+        mE = first(_fr_model(:nocolumn))
+        m2 = msg(() -> process!(mE))
+        @test occursin("in-plane released footprint", m2) && occursin("column node (master)'s ux", m2) &&
+              occursin("not tied by any link", m2)
+        mF = first(_fr_model(:twomasters))
+        m3 = msg(() -> process!(mF))
+        @test occursin("in-plane released footprint", m3) && occursin("slave's ux", m3) &&
+              occursin("tied to a different master", m3)
     end
 
     @testset "refusals name the footprint" begin
