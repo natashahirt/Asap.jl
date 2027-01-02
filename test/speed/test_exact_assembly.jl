@@ -92,8 +92,8 @@ _populate_loads_allocs(m) = (Asap.populate_loads!(m); @allocations Asap.populate
             c == 0.0 || (push!(I, r); push!(J, el.globalID[k]); push!(V, c))
         end
         R = sparse(I, J, V, length(rows), m.nDOFs)[:, f._dofs]
-        @test isequal(rm.R.colptr, R.colptr) && isequal(rm.R.rowval, R.rowval) &&
-              isequal(rm.R.nzval, R.nzval)
+        @test isequal(rm._R.colptr, R.colptr) && isequal(rm._R.rowval, R.rowval) &&
+              isequal(rm._R.nzval, R.nzval)
     end
 
     @testset "buckling loops: one static call per element, none allocating" begin

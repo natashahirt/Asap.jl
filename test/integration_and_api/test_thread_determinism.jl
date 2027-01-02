@@ -49,7 +49,7 @@ D = demands!(zeros(length(rows), 3), rm, f, U)
 S = m.S
 # Every Float64 of S, U, R, C and D, raw, in order (compared byte for byte by the parent).
 io = open(ARGS[2], "w")
-for x in (S.colptr, S.rowval, S.nzval, U, rm.R.colptr, rm.R.rowval, nonzeros(rm.R), rm.C, D)
+for x in (S.colptr, S.rowval, S.nzval, U, rm._R.colptr, rm._R.rowval, nonzeros(rm._R), rm.C, D)
     write(io, x)
 end
 # The update paths (review step 3 A): a node move with update!(; geometry = true)

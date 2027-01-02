@@ -602,7 +602,7 @@ function _sr_mapcheck(m)
         e_i = max(e_i, abs(D[r] - v) / fmax)
         # the rounding bound: Float64 R·U + C over nnz + 13 terms, plus the 256-bit operator at
         # the cluster's stiff scale (|K_e||u_e|), from the actual rows, U and statics
-        Rr = getfield(rm, :R)[r, :]
+        Rr = rm._R[r, :]
         n = nnz(Rr) + 13
         bx = n * (eps() * (dot(abs.(Rr), abs.(Ue[:, 1])) + abs(rm.C[r, 1]) + abs(v)) + 2.0^-256 * stiff)
         e_x = max(e_x, abs(De[r] - v) / bx)
@@ -686,7 +686,7 @@ _sr_end(f, q) = q === :P ? -f[1] : q === :Vy ? f[2] : q === :Vz ? f[3] : q === :
         rm1 = recovery_map(m, f, rows, [m.loads])
         rm2 = recovery_map(m, f, rows, [Asap.AbstractLoad[], m.loads])   # the zero column first
         @test rm2._clusters == rm1._clusters == [[1]]
-        @test getfield(rm2, :R) == getfield(rm1, :R) && rm2.C[:, 2] == rm1.C[:, 1] && all(iszero, rm2.C[:, 1])
+        @test rm2._R == rm1._R && rm2.C[:, 2] == rm1.C[:, 1] && all(iszero, rm2.C[:, 1])
         # an unflagged model's map holds no cluster
         m0 = _sr_model([(0.0, 0.0), (0.0, 3.0), (6.0, 3.0), (6.0, 0.0)], [(1, 2), (2, 3), (3, 4)],
                        [1, 2, 3, 10, 11, 12], (P = zeros(12); P[4] = 1e4; P[5] = -5e4; P))
@@ -724,7 +724,7 @@ _sr_end(f, q) = q === :P ? -f[1] : q === :Vy ? f[2] : q === :Vz ? f[3] : q === :
         f = factor_stiffness(m)
         rm = recovery_map(m, f, _sr_rows(m), [m.loads])
         @test rm._clusters == [[1]]
-        @test_throws ArgumentError rm.R
+        @test_throws FieldError rm.R                # R is internal (1.6.0), clustered or not
         U = solve(f, load_matrix(m, f, [m.loads]))
         D = demands!(zeros(length(rm.rows), 1), rm, f, U)
         ref = _sr_ref(m)
@@ -737,7 +737,7 @@ _sr_end(f, q) = q === :P ? -f[1] : q === :Vy ? f[2] : q === :Vz ? f[3] : q === :
         end
         # the stub's axial force is the 2 kN, not in R·U alone
         r = findfirst(row -> row.target == 1 && row.quantity === :P && row.ξ == 0.5, rm.rows)
-        @test abs(D[r]) > 1e3 && abs((getfield(rm, :R) * U)[r]) < 1.0
+        @test abs(D[r]) > 1e3 && abs((rm._R * U)[r]) < 1.0
         # link rows (M55): PL2's stub between two slaves of the pinned master 1, loaded at its
         # top slave 3; the link force at 3 is ((S u) − F) there, from the 512-bit statics
         P6 = copy(_SR_P6); P6[7] = 1e3; P6[8] = -2e3

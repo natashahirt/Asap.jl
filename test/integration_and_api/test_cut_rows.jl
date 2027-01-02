@@ -138,7 +138,7 @@ end
         # A factor without the shell stiffness: shells carry nothing, so cut rows are 0.
         fx = factor_stiffness(m; exclude_shells = true)
         rm = recovery_map(m, fx, r1, basis; cuts = [cut])
-        @test iszero(rm.R) && iszero(rm.C)
+        @test iszero(rm._R) && iszero(rm.C)
     end
     @testset "C4 parts: each band against its element sum, bands sum to the whole" begin
         xs = [0.0, 0.7, 2.0, 3.1, 4.4, 5.2]; ys = [0.0, 0.9, 1.5, 2.6, 3.4, 5.0]

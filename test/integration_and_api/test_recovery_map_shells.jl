@@ -148,8 +148,8 @@ end
         # The membrane-only triangle: M and Q rows exactly 0 in R (it has no bending or
         # shear stiffness), its N rows not.
         t = findfirst(el -> el.membrane_only, m.shell_elements)
-        @test iszero(rm.R[8(t - 1) .+ (4:8), :])
-        @test !iszero(rm.R[8(t - 1) .+ (1:3), :])
+        @test iszero(rm._R[8(t - 1) .+ (4:8), :])
+        @test !iszero(rm._R[8(t - 1) .+ (1:3), :])
         # Global equilibrium with the reactions from the rows (column 1, the model's loads).
         for (r, row) in enumerate(rows)
             row.quantity === :reaction && (m.reactions[m.nodes[row.target].globalID[row.k]] = D[r, 1])
@@ -198,7 +198,7 @@ end
         rows = [RecoveryRow(q, 1, 0, 0.0) for q in _RS_Q]
         fx = factor_stiffness(m; exclude_shells = true)
         rmx = recovery_map(m, fx, rows, [m.loads])
-        @test nnz(rmx.R) == 0
+        @test nnz(rmx._R) == 0
         @test demands!(zeros(8, 1), rmx, fx, solve(fx, load_matrix(m, fx, [m.loads]))) == zeros(8, 1)
         f = factor_stiffness(m)                     # with the shell: not 0
         rmf = recovery_map(m, f, rows, [m.loads])
@@ -259,7 +259,7 @@ end
         par = fetch.([Threads.@spawn demands!(zeros(length(rows), 4), rm, f, Us[k]) for k in 1:16])
         @test all(par[k] == serial[k] for k in 1:16)
         maps = fetch.([Threads.@spawn recovery_map(m, f, rows, basis) for _ in 1:16])
-        @test all(x.R == rm.R && x.C == rm.C for x in maps)
+        @test all(x._R == rm._R && x.C == rm.C for x in maps)
         @test _rm_digest(m) == h0
     end
 

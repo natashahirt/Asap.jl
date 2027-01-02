@@ -248,11 +248,15 @@ const _CutFrame = NamedTuple{(:ẑ, :t, :ν, :iscut, :part),
     RecoveryMap
 
 The affine demand map of [`recovery_map`](@ref): for basis column `j`,
-`D[:, j] = R·U[:, j] + C[:, j]` ([`demands!`](@ref)).
+`D[:, j] = R·U[:, j] + C[:, j]`, read only through [`demands!`](@ref) (and differentiated by
+[`demand_tangent`](@ref), [`demand_adjoint`](@ref)), for the `U` of the basis the map was
+built with. A combination of basis columns is the same combination of their demands,
+`(R·U + C)·S`, never `R·(U·S)`: on a model with near-rigid members R alone is exact only
+for the `u` it was built for (proposal 0107 §5.1), so it is internal (user decision,
+1 Jan 2027: removed from the public fields in Asap 1.6.0).
 
 - `rows`: the caller's [`RecoveryRow`](@ref)s, in the caller's order;
-- `R`: `length(rows) × length(dofs)`, the rows on the solve DOFs; reading it throws
-  `ArgumentError` on a map with near-rigid clusters (proposal 0107 §5.1, [`recovery_map`](@ref));
+- `_R`: `length(rows) × length(dofs)`, the rows on the solve DOFs (internal);
 - `C`: `length(rows) × nb`, the load term (member-load fields and sag, applied loads at
   supports, and the loads at a near-rigid cluster's nodes on its routed rows);
 - `dofs`: the factor's solve DOFs (rows of `U`);
@@ -274,7 +278,7 @@ model, is refused through `_edits`. Underscored fields are internal (0067 §5.5)
 """
 struct RecoveryMap
     rows::Vector{RecoveryRow}
-    R::SparseMatrixCSC{Float64, Int}
+    _R::SparseMatrixCSC{Float64, Int}     # internal: read through demands! only (1.6.0)
     C::Matrix{Float64}
     dofs::Vector{Int}
     _generation::Int
@@ -286,19 +290,6 @@ struct RecoveryMap
     _geometric::Bool                      # reaction rows with a caller's K_G (`geometric_stiffness`)
     _clusters::Vector{Vector{Int}}        # members of the clusters its rows re-solve (0107 §5.1); read only (`_NONE_SOLVED` when none)
 end
-
-# 0107 §5.1: a row routed through a cluster is `H·z_B + y·F_U`, the load on the cluster's own
-# DOFs in C, so on such a map R·u is not a load-free linear map of u: reading `R` throws.
-function Base.getproperty(m::RecoveryMap, s::Symbol)
-    (s === :R && !isempty(getfield(m, :_clusters))) && _throw_cluster_R(m)
-    return getfield(m, s)
-end
-
-@noinline _throw_cluster_R(m::RecoveryMap) = throw(ArgumentError(
-    "RecoveryMap.R: the map routes rows through the near-rigid cluster(s) of frame elements " *
-    "$(getfield(m, :_clusters)) (proposal 0107 §5.1). On those rows R·U is exact only with the " *
-    "map's C for the same loads, which holds the loads at the clusters' nodes, so R alone is " *
-    "not a linear map of displacements: use demands!, with every load pattern as a basis column."))
 
 const _FORCE_ROWS = (:P, :Vy, :Vz, :T, :Mz, :My)
 const _NO_CUT_LINKS = Vector{NTuple{3, Int}}[]   # the cuts' link terms of a factor without links (never written)
@@ -363,8 +354,8 @@ on the block's boundary (rounded once) and C adds `a_Uᵀ K_UU⁻¹ F_U`, so `R�
 block's statics with its boundary at `U`. `RecoveryMap._clusters` lists their members (every
 column; a zero-load column changes nothing); [`demand_tangent`](@ref) and
 [`demand_adjoint`](@ref) differentiate the same rows. On such a map `R·u` is not the rows for
-a `u` whose loads reach a cluster's nodes (they are in C, column by column), so reading
-`m.R` throws `ArgumentError`: put every load pattern in the basis and use [`demands!`](@ref).
+a `u` whose loads reach a cluster's nodes (they are in C, column by column): put every load
+pattern in the basis and use [`demands!`](@ref).
 
 With `exclude_shells` the reaction rows use `S` without the shell stiffness, the matrix
 the factor solved, and shell and cut rows are 0: shells not in the solved stiffness carry
@@ -499,7 +490,7 @@ end
 """
     demands!(D, m::RecoveryMap, f::StiffnessFactor, U) -> D
 
-`D = m.R·U + m.C` (`length(m.rows) × nb`), for the displacements `U` on the solve DOFs
+`D = R·U + m.C` (`length(m.rows) × nb`, R the map's internal rows on the solve DOFs), for the displacements `U` on the solve DOFs
 (`solve(f, load_matrix(model, f, basis))` for the basis `m` was built with). Throws
 `ArgumentError` when `f`'s model changed its stiffness or DOF set since factoring, when
 the model was edited after `m` was built (any level) or after `f` was factored (levels
@@ -522,7 +513,7 @@ function demands!(D::StridedMatrix{Float64}, m::RecoveryMap, f::StiffnessFactor,
         "demands!: U has $(size(U, 2)) columns; the map's basis has $(size(m.C, 2))."))
     size(D) == (length(m.rows), size(U, 2)) || throw(DimensionMismatch(
         "demands!: D is $(size(D)); expected $((length(m.rows), size(U, 2)))."))
-    mul!(D, getfield(m, :R), U)
+    mul!(D, m._R, U)
     D .+= m.C
     return D
 end
@@ -1061,7 +1052,7 @@ end
     demand_tangent(model, f::StiffnessFactor, rm::RecoveryMap, U, dU, basis,
                    seeds::AbstractVector{ParameterSeed}) -> Array{Float64, 3}
 
-Tangent of the demands `D = rm.R·U + rm.C` ([`demands!`](@ref)) for the load basis
+Tangent of the demands `D = R·U + rm.C` ([`demands!`](@ref)) for the load basis
 `basis` the map was built with: `dD[:, b, j] = R·dU[:, b, j] + (dR/dp_j)·U[:, b] +
 dC[:, b]/dp_j`, `length(rm.rows) × nb × ns` (0010 §3.3), with `dU` from the basis method
 of [`displacement_tangent`](@ref). The partial `(dR·U + dC)` (each row at fixed element
@@ -1115,7 +1106,7 @@ function demand_tangent(model::Model, f::StiffnessFactor, rm::RecoveryMap,
     own = cl === nothing ? nothing : _row_owner(model, rm.rows, cl.st.cls, cl.st.lk)   # 0107 §5.2
     dD = Array{Float64}(undef, nr, nb, ns)
     for j in 1:ns
-        mul!(view(dD, :, :, j), getfield(rm, :R), view(dU, :, :, j))
+        mul!(view(dD, :, :, j), rm._R, view(dU, :, :, j))
         moves = _moves(lt, j)
         isempty(moves) && continue                   # a seed that moves a link (0061 §4.2):
         δ = _link_delta!(zeros(model.nDOFs, nb), model, moves, X)
@@ -1160,7 +1151,7 @@ Adjoint of [`demand_tangent`](@ref): entry j is `Σ_{r,b} W[r, b] · dD[r, b, j]
 derivative of the scalar `J = Σ W ⊙ D` (`W` the size of `rm.C`) for every seed at once,
 with the same terms read the other way (one function per term, shared with the tangent):
 
-- through U: [`displacement_adjoint`](@ref) on `∂J/∂U = rm.Rᵀ W` (one multi-RHS
+- through U: [`displacement_adjoint`](@ref) on `∂J/∂U = Rᵀ W` (one multi-RHS
   back-substitution);
 - the reaction-row partial `−((dK/dp)·u_b − dF_b/dp)[d]`: the same per-seed right-hand-side
   terms (`_foreach_basis_rhs`) contracted with `−W` placed at the rows' restrained DOFs, in
@@ -1213,7 +1204,7 @@ function demand_adjoint(model::Model, f::StiffnessFactor, rm::RecoveryMap,
         μ = zeros(model.nDOFs, nb)
         μ[rm._dep, :] = transpose(rm._Rdep) * Wf
     end
-    g, X, lt, cl = _basis_adjoint(model, f, U, basis, Matrix(transpose(getfield(rm, :R)) * Wf), Wres, Wlink, μ,
+    g, X, lt, cl = _basis_adjoint(model, f, U, basis, Matrix(transpose(rm._R) * Wf), Wres, Wlink, μ,
                                   seeds, who; clusters = rm._clusters)
     force = lt === nothing ? nothing : lt.force
     pc = _partial_context(model, f, rm, basis)

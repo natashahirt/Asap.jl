@@ -197,7 +197,12 @@ end
         @test maximum(abs.(D[ri, 1] .- m.reactions[fixed])) <= 1e-12 * maximum(abs, m.reactions)
         @test X[:, 1] ≈ m.u rtol = 1e-12
         # C carries the member-load terms and the load at support a.
-        @test maximum(abs.(D .- rm.R * U)) > 1.0
+        @test maximum(abs.(D .- rm._R * U)) > 1.0
+        # R is not public (user decision, 1 Jan 2027; Asap 1.6.0): `.R` fails on every map, this
+        # one without near-rigid clusters included; demands come only from demands!.
+        @test isempty(rm._clusters)
+        @test_throws FieldError rm.R
+        @test :R ∉ propertynames(rm)
         # Equilibrium (A-11) with the reactions taken from the rows.
         m.reactions[fixed] = D[ri, 1]
         m.u = X[:, 1]
@@ -243,7 +248,7 @@ end
         @test abs(D[4]) <= 1e-12 * w * L^2
         @test D[5] ≈ w * L / 2 rtol = 1e-12
         @test D[6] ≈ w * L / 2 rtol = 1e-12
-        @test maximum(abs.(D .- (rm.R * U)[:, 1])) > 1e3        # C: the fixed-end and span terms
+        @test maximum(abs.(D .- (rm._R * U)[:, 1])) > 1e3        # C: the fixed-end and span terms
     end
 
     @testset "closed form: propped cantilever under UDL (AISC Table 3-23, case 12)" begin
@@ -650,7 +655,7 @@ end
         par = fetch.([Threads.@spawn demands!(zeros(length(rows), 3), rm, f, Us[k]) for k in 1:16])
         @test all(par[k] == serial[k] for k in 1:16)
         maps = fetch.([Threads.@spawn recovery_map(m, f, rows, basis) for _ in 1:8])
-        @test all(x.R == rm.R && x.C == rm.C for x in maps)
+        @test all(x._R == rm._R && x.C == rm.C for x in maps)
         @test _rm_digest(m) == h0
         # Column j does not depend on the number of basis columns.
         rm1 = recovery_map(m, f, rows, basis[2:2])

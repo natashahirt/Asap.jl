@@ -424,7 +424,7 @@ end
     g = demand_adjoint(m, f, rm, U, W, basis, seeds)
     @test minimum(abs, ref) > 0
     # The reaction rows' own partial is live for the column seed (else that term is untested).
-    @test maximum(abs, dD[nf .+ (1:6), :, 5] .- (rm.R * displacement_tangent(m, f, U, basis, seeds)[:, :, 5])[nf .+ (1:6), :]) > 0
+    @test maximum(abs, dD[nf .+ (1:6), :, 5] .- (rm._R * displacement_tangent(m, f, U, basis, seeds)[:, :, 5])[nf .+ (1:6), :]) > 0
     @test isapprox(g, ref; rtol = 1e-10)
     # Each term alone: weights on one row kind at a time.
     for keep in (1:nf, nf .+ (1:6), nf .+ (7:12), (nf + 13):length(rows))

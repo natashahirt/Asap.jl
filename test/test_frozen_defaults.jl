@@ -284,9 +284,10 @@ const _FD_FIX = Dict{String, Tuple{NamedTuple, Function}}(
     "ShellCut(nodes, elements, origin, axis)" => ((;),
         kw -> _fd_obs(_fd_try(() -> ShellCut([1, 2], [1, 2, 3], (0.0, 0.0, 0.0), (0.0, 1.0, 0.0); kw...)))),
     "recovery_map(model, f, rows, basis)" => ((;), kw -> begin
-        m, f, basis, _ = _fd_solved()
+        m, f, basis, U = _fd_solved()
         rows = [RecoveryRow(:My, 1, 0, 0.5), RecoveryRow(:reaction, 1, 1, 0.0)]
-        _fd_obs(_fd_try(() -> (rm = recovery_map(m, f, rows, basis; kw...); (rm.R, rm.C))))
+        _fd_obs(_fd_try(() -> (rm = recovery_map(m, f, rows, basis; kw...);
+                               (demands!(zeros(length(rows), length(basis)), rm, f, U), rm.C))))
     end),
     "wall_panel(p1, p2, levels, section)" => ((divisions = 2, rows = 2),
         kw -> _fd_obs(wall_panel((0.0, 0.0), (2.0, 0.0), [0.0, 1.0], _FD_SHSEC; kw...))),

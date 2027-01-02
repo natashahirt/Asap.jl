@@ -380,7 +380,7 @@ end
         fx = factor_stiffness(m; exclude_shells = true)
         rm = recovery_map(m, fx, [RecoveryRow(:cut, 1, k, 0.0) for k in 1:3], basis_of(sh, g);
                           cuts = [_cl_cut(m, 2.0, :right)])
-        @test iszero(rm.R) && iszero(rm.C)
+        @test iszero(rm._R) && iszero(rm.C)
     end
 
     @testset "K8 parts on a footprint: element sums, link term in the master's band, derivatives" begin
