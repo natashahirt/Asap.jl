@@ -335,7 +335,7 @@ const TARGETS = Pair{String, Tuple{Any, Any}}[
     "_floor_element_K!"           => (Asap._floor_element_K!, (Asap._FloorElemWS{Float64}, Matrix{Float64},
                                       NTuple{3, Int}, Matrix{Float64}, Float64, Vector{Float64}, Vector{Float64})),
     # L5 S6a: strip support moments per load column, and the unit-load solve it shares
-    "strip_line_support_moments"  => (strip_line_support_moments, (Vector{Float64}, Matrix{Float64}, NTuple{2, Symbol})),
+    "strip_line_support_moments"  => (strip_line_support_moments, (Vector{Float64}, Vector{Float64}, Matrix{Float64}, NTuple{2, Symbol})),
     "_strip_line_solve"           => (Asap._strip_line_solve, (Vector{Float64}, NTuple{2, Bool})),
 ]
 
