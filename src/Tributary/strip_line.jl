@@ -80,6 +80,68 @@ function strip_line_moments(outlines::Vector{Vector{NTuple{2, Float64}}},
 end
 
 """
+    strip_line_support_moments(spans, loads, ends) -> M
+
+The support moments of one continuous one-way strip on rigid knife-edge supports, per load
+case: the three-moment solve of [`strip_line_moments`](@ref), for any uniform load per span
+and without its lever cap. These are the hogging support moments (for design and
+deflection); `strip_line_moments` returns share-equivalent moments, which differ wherever a
+strip is capped.
+
+- `spans::Vector{Float64}`: the span lengths along the line, in order, m, each finite and
+  positive.
+- `loads::Matrix{Float64}`: a load basis, `size(loads) == (length(spans), ncol)`: column `j`
+  one load case, `loads[k, j]` the uniform load on span `k` per unit length along the strip,
+  N/m (per unit strip width, the pressure in Pa). A live-load pattern (one span loaded,
+  alternate spans) is one column; the moments are linear in the loads, so load
+  combinations are taken after, on the columns.
+- `ends::NTuple{2, Symbol}`: the first and last end, `:discontinuous` (a knife edge, `M = 0`)
+  or `:free` (the end span is a cantilever: `M = w·a²/2` at its root, `0` at its tip).
+
+Returns `M::Matrix{Float64}`, `(length(spans) + 1) × ncol`: row `i` the moment at span end
+point `i − 1` (the tip of a cantilever included, 0), hogging positive, N·m (per unit width
+N·m/m). Span moments and shears follow by statics on each span:
+`M(x) = w·x·(L − x)/2 − M_i·(1 − x/L) − M_{i+1}·x/L` (sagging positive).
+
+For the support between spans `L₁`, `L₂` with far moments `M₀`, `M₂`:
+`M₀·L₁ + 2·M₁·(L₁ + L₂) + M₂·L₂ = (w₁L₁³ + w₂L₂³)/4`. The strip's EI cancels (prismatic, rigid
+supports): the moments do not depend on the section depth. Equal spans, uniform `w`:
+`wL²/8` at the middle of two (aisc-scm-14th Table 3-23 case 29, PDF p. 414).
+
+ENGINEERING JUDGMENT (0092 MT1): a prismatic strip of one EI on rigid, bilateral supports;
+an end has no rotational restraint (a spandrel's torsional restraint is not modelled).
+
+Throws an `ArgumentError` naming the span, load column or end for: a span not finite and
+positive, a load not finite, a load count that does not match the spans, an end condition
+other than `:discontinuous` or `:free`, and a line with no span between two supports.
+"""
+function strip_line_support_moments(spans::Vector{Float64}, loads::Matrix{Float64},
+                                    ends::NTuple{2, Symbol})
+    n = length(spans)
+    n >= 1 || throw(ArgumentError("strip_line_support_moments: no spans; a line needs at least one."))
+    size(loads, 1) == n || throw(ArgumentError(
+        "strip_line_support_moments: $n spans but $(size(loads, 1)) load rows; give one row per span."))
+    for (k, L) in enumerate(spans)
+        (isfinite(L) && L > 0) || throw(ArgumentError(
+            "strip_line_support_moments: span $k has length $L m; a span needs a finite positive length."))
+    end
+    for j in axes(loads, 2), k in 1:n
+        isfinite(loads[k, j]) || throw(ArgumentError(
+            "strip_line_support_moments: the load on span $k in load column $j is $(loads[k, j]); it must be finite."))
+    end
+    for (i, e) in enumerate(ends)
+        (e === :discontinuous || e === :free) || throw(ArgumentError(
+            "strip_line_support_moments: the $(i == 1 ? "first" : "last") end is :$e; " *
+            "expected :discontinuous or :free."))
+    end
+    free_ends = (ends[1] === :free, ends[2] === :free)
+    n - count(free_ends) >= 1 || throw(ArgumentError(
+        "strip_line_support_moments: $n span(s) with ends $ends leave no span between two " *
+        "supports; a cantilever needs a supported span beside it."))
+    return _strip_line_solve!(zeros(n + 1, size(loads, 2)), spans, free_ends, loads)
+end
+
+"""
     _STRIP_LEVER_K
 
 The lever factor `k` of the chained near-tip lever cap (user, 23 and 24 Dec 2026): a
@@ -506,52 +568,78 @@ end
 
 The end moments of the strips of one strip line at unit pressure, `m[2k − 1]` at the start
 and `m[2k]` at the end of strip `k` (lengths `L`, in order along the line), hogging
-positive: the three-moment equation over the supports between two spans (tridiagonal,
-Thomas, diagonally dominant), `0` at a `:discontinuous` line end, and `a²/2` at the root of
-an end strip that is a cantilever (`free_ends`: the line's first / last end is free), `0`
-at its tip. A support between two strips of zero length takes the limit, 0. A line of one
-strip free at both ends has no support: zeros (`strip_split` refuses it).
+positive: the three-moment solve of [`_strip_line_solve!`](@ref) under unit load on every
+strip. A line of one strip free at both ends has no support: zeros (`strip_split` refuses
+it); two cantilevers on one support each take their own root moment.
 """
 function _strip_line_solve(L::Vector{T}, free_ends::NTuple{2, Bool}) where {T}
     n = length(L)
     m = zeros(T, 2n)
     n == 1 && all(free_ends) && return m
-    M = zeros(T, n + 1)                      # support moments, supports 0..n
-    ka, kb = free_ends[1] ? 2 : 1, free_ends[2] ? n - 2 : n - 1
-    free_ends[1] && (M[2] = L[1]^2 / 2)
-    free_ends[2] && (M[n] = L[n]^2 / 2)
     if free_ends[1] && free_ends[2] && n == 2
         # Two cantilevers on one support: each root its own moment (no span between).
         return T[0.0, L[1]^2 / 2, L[2]^2 / 2, 0.0]
     end
-    nu = kb - ka + 1
-    if nu > 0
-        a, b, c, d = zeros(T, nu), zeros(T, nu), zeros(T, nu), zeros(T, nu)
-        for r in 1:nu
-            k = ka + r - 1                   # support k: between strips k and k + 1
-            L1, L2 = L[k], L[k + 1]
-            if L1 + L2 == 0
-                b[r] = one(T)                # the limit: both spans vanish, M → 0
-                continue
-            end
-            a[r], b[r], c[r], d[r] = L1, 2 * (L1 + L2), L2, (L1^3 + L2^3) / 4
-        end
-        d[1] -= a[1] * M[ka]                 # known neighbours (M index k + 1 is support k)
-        d[nu] -= c[nu] * M[kb + 2]
-        for r in 2:nu                        # Thomas forward sweep
-            w = a[r] / b[r - 1]
-            b[r] -= w * c[r - 1]
-            d[r] -= w * d[r - 1]
-        end
-        M[kb + 1] = d[nu] / b[nu]
-        for r in (nu - 1):-1:1
-            M[ka + r] = (d[r] - c[r] * M[ka + r + 1]) / b[r]
-        end
-    end
+    M = zeros(T, n + 1, 1)
+    _strip_line_solve!(M, L, free_ends, nothing)
     for k in 1:n
-        m[2k - 1], m[2k] = M[k], M[k + 1]
+        m[2k - 1], m[2k] = M[k, 1], M[k + 1, 1]
     end
     free_ends[1] && (m[1] = zero(T))
     free_ends[2] && (m[2n] = zero(T))
     return m
+end
+
+"""
+    _strip_line_solve!(M, L, free_ends, W) -> M
+
+The support moments of one strip line (lengths `L`, in order), hogging positive, into the
+zeroed `M` (`(n + 1) × ncol`, row `i` the span end point `i − 1`), one column per load
+column of `W` (`n × ncol`, the uniform load on each strip; `nothing`: unit load, one
+column). The three-moment equation of a prismatic strip on rigid supports over the
+supports between two spans, `M₀·L₁ + 2·M₁·(L₁ + L₂) + M₂·L₂ = (w₁L₁³ + w₂L₂³)/4`
+(tridiagonal, diagonally dominant, Thomas: swept once, each column solved in place), `0`
+at a `:discontinuous` line end, `w·a²/2` at the root of an end strip that is a cantilever
+(`free_ends`: the line's first / last end is free), `0` at its tip. A support between two
+strips of zero length takes the limit, 0. Not for two cantilevers on one support
+(`_strip_line_solve`'s special case). With `W = nothing` every operation is the unit-load
+solve's, in its order (no factor 1 inserted: `strip_line_moments` stays bitwise).
+"""
+function _strip_line_solve!(M::AbstractMatrix{T}, L::AbstractVector, free_ends::NTuple{2, Bool},
+                            W::Union{Nothing, AbstractMatrix}) where {T}
+    n = length(L)
+    ka, kb = free_ends[1] ? 2 : 1, free_ends[2] ? n - 2 : n - 1
+    nu = kb - ka + 1
+    zrow(k) = L[k] + L[k + 1] == 0           # the limit: both spans vanish, M → 0
+    wL2(k, j) = W === nothing ? L[k]^2 / 2 : W[k, j] * L[k]^2 / 2
+    wL3(k, j) = W === nothing ? L[k]^3 : W[k, j] * L[k]^3
+    b = zeros(T, max(nu, 0))
+    for r in 1:nu                            # row r: support k between strips k and k + 1
+        k = ka + r - 1
+        b[r] = zrow(k) ? one(T) : 2 * (L[k] + L[k + 1])
+    end
+    a(r) = (k = ka + r - 1; zrow(k) ? zero(T) : L[k])
+    c(r) = (k = ka + r - 1; zrow(k) ? zero(T) : L[k + 1])
+    for r in 2:nu                            # Thomas forward sweep of the matrix
+        b[r] -= a(r) / b[r - 1] * c(r - 1)
+    end
+    for j in axes(M, 2)
+        free_ends[1] && (M[2, j] = wL2(1, j))
+        free_ends[2] && (M[n, j] = wL2(n, j))
+        nu > 0 || continue
+        for r in 1:nu                        # M index k + 1 is support k
+            k = ka + r - 1
+            M[k + 1, j] = zrow(k) ? zero(T) : (wL3(k, j) + wL3(k + 1, j)) / 4
+        end
+        M[ka + 1, j] -= a(1) * M[ka, j]      # known neighbours
+        M[kb + 1, j] -= c(nu) * M[kb + 2, j]
+        for r in 2:nu                        # forward sweep of the right side
+            M[ka + r, j] -= a(r) / b[r - 1] * M[ka + r - 1, j]
+        end
+        M[kb + 1, j] /= b[nu]
+        for r in (nu - 1):-1:1
+            M[ka + r, j] = (M[ka + r, j] - c(r) * M[ka + r + 1, j]) / b[r]
+        end
+    end
+    return M
 end

@@ -131,7 +131,7 @@ export ZoneMap, zone_map, move_zones!
 # Loads and tributary
 export AbstractLoad, ElementLoad, NodeForce, NodeMoment, LineLoad, PointLoad, TributaryLoad, AreaLoad
 export TributarySplit, strip_split, strip_split_tangent, pressure_seed, strip_line_moments,
-       strip_line_moments_tangent
+       strip_line_moments_tangent, strip_line_support_moments
 # Model
 export Model, process!, update!, check_equilibrium, AsapAnalysisError, ANALYSIS_ERROR_KINDS
 # Solve

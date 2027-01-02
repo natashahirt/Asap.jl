@@ -118,6 +118,7 @@ empty!(REFERENCE_ROWS)   # 0023 D164b: the published-reference rows of this run
             include("loads/test_foreign_loads.jl")          # A-32: loads on another model's objects
             include("loads/test_axial_element_loads.jl")
             include("loads/test_vertical_deflection.jl")
+            include("loads/test_strip_support_moments.jl")  # L5 S6a: uncapped strip support moments per load column
         end
         if tier(:guard)
             include("loads/test_timoshenko_fef.jl")
