@@ -6,6 +6,7 @@
 
 using Test
 using Asap
+using ForwardDiff
 
 """A frame section of flexural stiffness `EI` (N·m²) about both axes (E = 200 GPa)."""
 _ssm_sec(EI) = Section(; A = 0.01, E = 200e9, G = 80e9, Iz = EI / 200e9, Iy = EI / 200e9, J = 2e-5, ρ = 7850.0)
@@ -132,6 +133,40 @@ end
         @test isequal(M[1:5, 1], m[1:2:end]) && isequal(M[2:6, 1], m[2:2:end])
         M = strip_line_support_moments(L, fill(4.1e7, 5), fill(6.5e3, 5, 1), (:discontinuous, :discontinuous))
         @test M[1:5, 1] ≈ 6.5e3 .* m[1:2:end] rtol = 1e-13 atol = 1e-12
+    end
+
+    @testset "derivatives by dual numbers: ∂M/∂EI, ∂M/∂loads" begin
+        L = [3.0, 5.5, 0.9, 4.2, 6.1]
+        EI = 2e7 .* [1.0, 3.375, 0.3, 2.0, 0.6]
+        W = _ssm_basis(5)
+        for ends in ((:discontinuous, :discontinuous), (:free, :discontinuous))
+            f(e) = vec(strip_line_support_moments(L, e, W, ends))
+            J = ForwardDiff.jacobian(f, EI)
+            @test ForwardDiff.jacobian(f, EI) isa Matrix{Float64}
+            for k in 1:5                                   # central differences, step 1e-6·EI_k
+                h = 1e-6 * EI[k]
+                e1, e2 = copy(EI), copy(EI)
+                e1[k] += h; e2[k] -= h
+                Jfd = (f(e1) - f(e2)) / (2h)
+                @test maximum(abs, J[:, k] - Jfd) <= 1e-7 * maximum(abs, J[:, k])
+            end
+            @test maximum(abs, J * EI) <= 1e-9 * maximum(abs, f(EI))   # only ratios: Euler, degree 0
+        end
+        # Hand, 2 equal spans, span 1 loaded, r = EI₁/EI₂: 2M(L/EI₁ + L/EI₂) = wL³/(4EI₁),
+        # M = wL²/(8(1 + r)); ∂M/∂EI₁ = −wL²/(8(1 + r)²EI₂), ∂M/∂EI₂ = wL²·EI₁/(8(1 + r)²EI₂²).
+        w, Ls, E1, E2 = 5.0e3, 4.0, 3e7, 6e7
+        r = E1 / E2
+        g(e) = strip_line_support_moments([Ls, Ls], e, reshape([w, 0.0], 2, 1), (:discontinuous, :discontinuous))[2, 1]
+        @test g([E1, E2]) ≈ w * Ls^2 / 12 rtol = 1e-14
+        @test ForwardDiff.gradient(g, [E1, E2]) ≈ [-w * Ls^2 / (8 * (1 + r)^2 * E2), w * Ls^2 * E1 / (8 * (1 + r)^2 * E2^2)] rtol = 1e-13
+        # A dual in loads (a d(self-weight)/dh column): values as Float64, partials = M(dloads).
+        dW = [0.0, 1.2e3, 0.4e3, 2.0e3, 0.8e3]
+        sw(t) = strip_line_support_moments(L, EI, reshape(W[:, 1] .+ t .* dW, 5, 1), (:discontinuous, :discontinuous))
+        @test ForwardDiff.derivative(sw, 0.0) ≈ strip_line_support_moments(L, EI, reshape(dW, 5, 1), (:discontinuous, :discontinuous)) rtol = 1e-13
+        D = ForwardDiff.Dual{Nothing}
+        Md = strip_line_support_moments(L, EI, D.(W, 1.0), (:discontinuous, :discontinuous))
+        @test isequal(ForwardDiff.value.(Md), strip_line_support_moments(L, EI, W, (:discontinuous, :discontinuous)))
+        @test eltype(Md) === D{Float64, 1}
     end
 
     @testset "no allocation per load column" begin

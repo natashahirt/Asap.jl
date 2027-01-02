@@ -90,12 +90,12 @@ for one EI, which differ wherever a strip is capped.
 
 - `spans::Vector{Float64}`: the span lengths along the line, in order, m, each finite and
   positive.
-- `EI::Vector{Float64}`: the flexural stiffness of each span, N·m² (per unit strip width,
-  N·m²/m), each finite and positive; the strip is prismatic within a span. Only the ratios
+- `EI::Vector{<:Real}`: the flexural stiffness of each span, N·m² (per unit strip width,
+  N·m²/m), each finite and positive (a dual number's value must be); the strip is prismatic within a span. Only the ratios
   between spans matter (scaling every EI by one factor leaves `M` unchanged), but the
   moments do depend on them: a strip running through cells of different thickness `h`
   carries the ratios of their `EI` (with `h³` for a slab).
-- `loads::Matrix{Float64}`: a load basis, `size(loads) == (length(spans), ncol)`: column `j`
+- `loads::Matrix{<:Real}`: a load basis, `size(loads) == (length(spans), ncol)`: column `j`
   one load case, `loads[k, j]` the uniform load on span `k` per unit length along the strip,
   N/m (per unit strip width, the pressure in Pa). A live-load pattern (one span loaded,
   alternate spans) is one column; the moments are linear in the loads, so load
@@ -106,7 +106,8 @@ for one EI, which differ wherever a strip is capped.
   cantilever (an overhang past the last support, no support at its tip): `M = w·a²/2` at
   its root (the support), `0` at its tip.
 
-Returns `M::Matrix{Float64}`, `(length(spans) + 1) × ncol`: row `i` the moment at span end
+Returns `M::Matrix{T}` (`T` the promotion of Float64 and the element types of `EI` and
+`loads`), `(length(spans) + 1) × ncol`: row `i` the moment at span end
 point `i − 1` (the tip of a cantilever included, 0), hogging positive, N·m (per unit width
 N·m/m). Span moments and shears follow by statics on each span:
 `M(x) = w·x·(L − x)/2 − M_i·(1 − x/L) − M_{i+1}·x/L` (sagging positive).
@@ -115,10 +116,11 @@ For the support between spans `L₁`, `L₂` (flexibilities `f = L/EI`) with far
 `M₂`: `M₀·f₁ + 2·M₁·(f₁ + f₂) + M₂·f₂ = (w₁L₁²f₁ + w₂L₂²f₂)/4` (Clapeyron). Equal spans and
 EI, uniform `w`: `wL²/8` at the middle of two (aisc-scm-14th Table 3-23 case 29, PDF p. 414).
 
-Derivatives: linear in `loads` (the derivative in a load is the call with the load's
-derivative as a column). No tangent in `EI` or `spans` is provided, and the method takes
-`Float64` only (a dual number is refused by dispatch); a consumer that needs `∂M/∂EI`
-(through `h`) takes it by finite difference or refuses the dual partial.
+Derivatives: by dual numbers through the generic inputs. `EI` and `loads` may hold dual
+numbers (ForwardDiff): the solve runs in their type and the output carries the exact
+`∂M/∂EI` (the moments depend on `h` through the EI ratios) and `∂M/∂loads` (linear: the
+derivative in a load is also the call with the load's derivative as a column, e.g.
+d(self-weight)/dh). `spans` are Float64: no derivative in the geometry.
 
 ENGINEERING JUDGMENT (0092 MT1): a strip prismatic on each span on rigid, bilateral
 supports; an end has no rotational restraint (a spandrel's torsional restraint is not
@@ -129,7 +131,7 @@ finite and positive, an EI or load count that does not match the spans, a load n
 finite, an end condition other than `:discontinuous` or `:free`, and a line with no span
 between two supports.
 """
-function strip_line_support_moments(spans::Vector{Float64}, EI::Vector{Float64}, loads::Matrix{Float64},
+function strip_line_support_moments(spans::Vector{Float64}, EI::Vector{<:Real}, loads::Matrix{<:Real},
                                     ends::NTuple{2, Symbol})
     n = length(spans)
     n >= 1 || throw(ArgumentError("strip_line_support_moments: no spans; a line needs at least one."))
@@ -156,7 +158,8 @@ function strip_line_support_moments(spans::Vector{Float64}, EI::Vector{Float64},
     n - count(free_ends) >= 1 || throw(ArgumentError(           # a cantilever on one knife edge: a mechanism
         "strip_line_support_moments: $n span(s) with ends $ends leave no span between two " *
         "supports; a cantilever needs a supported span beside it."))
-    return _strip_line_solve!(zeros(n + 1, size(loads, 2)), spans, EI, free_ends, loads)
+    T = promote_type(Float64, eltype(EI), eltype(loads))
+    return _strip_line_solve!(zeros(T, n + 1, size(loads, 2)), spans, EI, free_ends, loads)
 end
 
 """
