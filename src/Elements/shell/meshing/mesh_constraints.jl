@@ -732,7 +732,7 @@ function region_triangles(shells::AbstractVector{ShellTri3}, regions::Vector{She
 end
 
 """
-    footprint_links(shells, column, outline; id = :footprint) -> Vector{RigidLink}
+    footprint_links(shells, column, outline; id = :footprint, release = :none) -> Vector{RigidLink}
 
 The rigid column footprint (0002 D34 item 3; M2 plan A1): a fully rigid
 [`RigidLink`](@ref) from the column Node `column` (master) to every other node of
@@ -757,10 +757,26 @@ the triangles inside do not cover the polygon's area (to 1e-9 relative plus peri
 tol), so a footprint the mesh does not conform to is refused, never approximated. A node
 is on the outline within the mesh's snap tolerance (`_GEOM_RTOL` × the mesh's plan
 diagonal, as [`region_triangles`](@ref)). Plan coordinates: the mesh is a level floor.
+
+`release` picks the DOFs each link ties (proposal 0120 D-0120-2):
+- `:none` (default): all six, the fully rigid footprint above.
+- `:in_plane`: only the out-of-plane block, u_z, θ_x and θ_y (`RigidLink` `release =
+  (true, true, false, false, false, true)`). The in-plane block (u_x, u_y, θ_z) of every
+  footprint node is left free, for a floor diaphragm link to tie to its own master. With
+  every offset r = x_slave − x_column in the column's plane (r_z = 0), `u_B = u_A + θ_A × r`
+  splits into the two blocks with no coupling (`rigid_link_transformation`), so this link
+  plus a rigid diaphragm link on the column node and on every footprint node gives exactly
+  the six-DOF footprint, without a chained link (a master DOF that is a tied slave). Where
+  some r_z ≠ 0 the blocks couple (u_x takes θ_y·r_z, u_y takes −θ_x·r_z), so `:in_plane`
+  is refused, `ArgumentError` naming the footprint and the node: |r_z| above 1e-12 times
+  the mesh's plan diagonal. Any other `release` is refused by name.
 """
 function footprint_links(shells::AbstractVector{ShellTri3}, column::Node, outline::Vector{NTuple{2, Float64}};
-                         id::Symbol = :footprint)
+                         id::Symbol = :footprint, release::Symbol = :none)
     name = "footprint_links ($id at $(column.position) m)"
+    rel = release === :none ? (false, false, false, false, false, false) :
+          release === :in_plane ? (true, true, false, false, false, true) :
+          throw(ArgumentError("$name: release = :$release; it is :none (all six DOFs tied) or :in_plane (u_z, θ_x, θ_y tied)"))
     isempty(shells) && throw(ArgumentError("$name: no shells"))
     x0, y0 = minimum(first, outline), minimum(last, outline)
     _check_polygon([(p[1] - x0, p[2] - y0) for p in outline], name)
@@ -786,5 +802,14 @@ function footprint_links(shells::AbstractVector{ShellTri3}, column::Node, outlin
     target = abs(_polygon_area(outline))
     abs(A - target) <= 1e-9 * target + perimeter * tol || throw(ArgumentError(
         "$name: the triangles inside cover $A m², the outline $target m²; the outline is not on mesh edges"))
-    return [RigidLink(column, n; id) for n in tied]
+    if release === :in_plane
+        rztol = 1e-12 * (tol / _GEOM_RTOL)                      # 1e-12 × the mesh's plan diagonal
+        for n in tied
+            rz = n.position[3] - column.position[3]
+            abs(rz) <= rztol || throw(ArgumentError(
+                "$name: release = :in_plane needs every footprint node in the column's plane, but the node at " *
+                "$(n.position) m is $rz m off it (r_z ≠ 0 couples the in-plane and out-of-plane blocks)"))
+        end
+    end
+    return [RigidLink(column, n; release = rel, id) for n in tied]
 end

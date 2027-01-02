@@ -165,6 +165,7 @@
         ("recovery_map(model, f, rows, basis)", :cuts, Asap.ShellCut[], :keyword),
         ("recovery_map(model, f, rows, basis)", :geometric_stiffness, nothing, :keyword),
         ("footprint_links(shells, column, outline)", :id, :footprint, :keyword),
+        ("footprint_links(shells, column, outline)", :release, :none, :keyword),
         ("wall_panel(p1, p2, levels, section)", :lines, Float64[], :keyword),
         ("wall_panel(p1, p2, levels, section)", :nodes, Node[], :keyword),
         ("region_cut(model, shells, regions, tri, id, edges)", :loop, 1, :keyword),

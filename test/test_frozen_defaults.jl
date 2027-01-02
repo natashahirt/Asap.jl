@@ -297,7 +297,7 @@ const _FD_FIX = Dict{String, Tuple{NamedTuple, Function}}(
         fp = [(1.3, 1.3), (1.7, 1.3), (1.7, 1.7), (1.3, 1.7)]
         shells = Shell(corners, _FD_SHSEC; edge_support_type = :pinned, target_edge_length = 0.5,
                        interior_nodes = [col], interior_patches = [ShellPatch(fp, _FD_SHSEC; id = :col)])
-        _fd_obs(_fd_try(() -> map(l -> (l.id, l.nodeB.position), footprint_links(shells, col, fp; kw...))))
+        _fd_obs(_fd_try(() -> map(l -> (l.id, l.nodeB.position, l.release), footprint_links(shells, col, fp; kw...))))
     end),
     "region_cut(model, shells, regions, tri, id, edges)" => ((;), kw -> begin
         sec = ShellSection(; t = 0.2, E = 30e9, ν = 0.2, ρ = 0.0)
@@ -503,6 +503,7 @@ const _FD_ALT = Dict{Tuple, Any}(
     ("recovery_map(model, f, rows, basis)", :cuts) => [ShellCut([1, 2], Int[], (0.0, 0.0, 0.0), (0.0, 1.0, 0.0))],
     ("recovery_map(model, f, rows, basis)", :geometric_stiffness) => sparse([1, 7], [7, 1], [1.0e3, 1.0e3], 60, 60),   # the portal: the base u_x to node 2's
     ("footprint_links(shells, column, outline)", :id) => :other,
+    ("footprint_links(shells, column, outline)", :release) => :in_plane,
     ("wall_panel(p1, p2, levels, section)", :lines) => [0.5],
     ("wall_panel(p1, p2, levels, section)", :nodes) => [Node([0.0, 0.0, z], :fixed) for z in (0.0, 0.5, 1.0)],
     ("region_cut(model, shells, regions, tri, id, edges)", :loop) => 2,

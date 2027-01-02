@@ -95,6 +95,7 @@ empty!(REFERENCE_ROWS)   # 0023 D164b: the published-reference rows of this run
             include("elements/shell/test_graded_mesh.jl")
             include("elements/shell/test_size_field.jl")              # 0033 D206 (B2 Gate A1)
             include("elements/shell/test_footprint_springs.jl")       # 0002 D34, plan 2.5a (B2 Gate A1)
+            include("elements/shell/test_footprint_release.jl")       # 0120 D-0120-2: release = :in_plane
             include("elements/shell/test_interior_nodes.jl")
             include("elements/shell/test_patch_outlines.jl")
             include("elements/shell/test_boundary_snap.jl")

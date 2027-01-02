@@ -225,7 +225,7 @@
         "fixnode!" => ["fixnode!(node::Node, fixity::Symbol)"],
         "floor_dof_index" => ["floor_dof_index(fc::FloorCondensation, node::Node, axis::Integer)"],
         "floor_load_index" => ["floor_load_index(fc::FloorCondensation, node::Node, axis::Integer)"],
-        "footprint_links" => ["footprint_links(shells::AbstractVector{ShellTri3}, column::Node, outline::Vector{Tuple{Float64, Float64}}; id::Symbol)"],
+        "footprint_links" => ["footprint_links(shells::AbstractVector{ShellTri3}, column::Node, outline::Vector{Tuple{Float64, Float64}}; id::Symbol, release::Symbol)"],
         "full_displacements" => ["full_displacements(f::StiffnessFactor, U::StridedMatrix{Float64})"],
         "load_matrix" => ["load_matrix(model::Model, f::StiffnessFactor, basis::AbstractVector{<:AbstractVector{<:AbstractLoad}})"],
         "load_vector" => ["load_vector(model::Model; loads::Union{Nothing, AbstractVector{<:AbstractLoad}})"],
